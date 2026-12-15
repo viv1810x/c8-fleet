@@ -204,12 +204,31 @@ async fn run_ssh(
         ..Default::default()
     });
     let port = if dev.ssh_port == 0 { 22 } else { dev.ssh_port };
-    let connect = client::connect(config, (dev.host.as_str(), port), handler);
-    let mut session = match tokio::time::timeout(Duration::from_secs(10), connect).await {
+    // Straight to the machine when it is reachable. If not, and it runs Fleet Agent, through the agent's
+    // encrypted link (home network, Tailscale, tunnel or relay: whichever works), so the terminal works from anywhere.
+    let has_agent = !dev.agent_key.is_empty();
+    let connect = async {
+        let wait = Duration::from_millis(if has_agent { 2500 } else { 10_000 });
+        match tokio::time::timeout(wait, tokio::net::TcpStream::connect((dev.host.as_str(), port))).await {
+            Ok(Ok(sock)) => {
+                let _ = sock.set_nodelay(true);
+                return client::connect_stream(config.clone(), sock, handler).await.map_err(|e| e.to_string());
+            }
+            Ok(Err(e)) if !has_agent => return Err(format!("CONNECT:{e}")),
+            Err(_) if !has_agent => return Err("TIMEOUT".to_string()),
+            _ => {}
+        }
+        emit(&app, &sid, "info", "Connecting through Fleet Agent…".to_string());
+        let s = agent::open_stream(&app, &dev.id, port).await.map_err(|e| format!("CONNECT:{}", e.trim_start_matches("AGENT:")))?;
+        client::connect_stream(config, s, handler).await.map_err(|e| e.to_string())
+    };
+    let mut session = match tokio::time::timeout(Duration::from_secs(30), connect).await {
         Err(_) => return Err("TIMEOUT".into()),
         Ok(Err(e)) => {
             return Err(if *mismatch.lock().unwrap() {
                 "HOSTKEY".into()
+            } else if e.starts_with("CONNECT:") || e == "TIMEOUT" {
+                e
             } else {
                 format!("CONNECT:{e}")
             })

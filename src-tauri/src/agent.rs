@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{
     ipc::{Channel, InvokeResponseBody},
-    AppHandle, Emitter, State,
+    AppHandle, Emitter, Manager, State,
 };
 use tokio::sync::{oneshot, Mutex as AMutex};
 
@@ -26,6 +26,14 @@ pub struct Conn {
     sink: Mutex<Option<Channel<InvokeResponseBody>>>,
     dead: AtomicBool,
     route: &'static str,
+    /// Forwarded TCP connections (SSH): channel -> bytes for the local stream. `early` holds data that arrived first.
+    chans: Mutex<ChanState>,
+}
+
+#[derive(Default)]
+struct ChanState {
+    map: HashMap<u32, tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
+    early: HashMap<u32, Vec<Vec<u8>>>,
 }
 
 #[derive(Default)]
@@ -91,7 +99,7 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
             }
         }
     };
-    let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), sink: Mutex::new(None), dead: AtomicBool::new(false), route });
+    let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), sink: Mutex::new(None), dead: AtomicBool::new(false), route, chans: Mutex::new(ChanState::default()) });
     let c2 = c.clone();
     let (app2, id2) = (app.clone(), id.to_string());
     tokio::spawn(async move {
@@ -114,11 +122,31 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
                 Ok(Msg::Event { name, data }) => {
                     let _ = app2.emit("agent-event", serde_json::json!({"id": id2, "name": name, "data": data}));
                 }
+                Ok(Msg::Data { ch, data }) => {
+                    let mut g = c2.chans.lock().unwrap();
+                    match g.map.get(&ch) {
+                        Some(t) => {
+                            let _ = t.send(data);
+                        }
+                        None => {
+                            let e = g.early.entry(ch).or_default();
+                            if e.len() < 64 {
+                                e.push(data);
+                            }
+                        }
+                    }
+                }
+                Ok(Msg::Close { ch }) => {
+                    let mut g = c2.chans.lock().unwrap();
+                    g.map.remove(&ch);
+                    g.early.remove(&ch);
+                }
                 Ok(_) => {}
                 Err(_) => break,
             }
         }
         c2.dead.store(true, Ordering::Relaxed);
+        c2.chans.lock().unwrap().map.clear();
         for (_, s) in c2.pending.lock().unwrap().drain() {
             let _ = s.send(Err("AGENT:The connection to the machine was lost".into()));
         }
@@ -228,4 +256,50 @@ pub async fn agent_ping(app: AppHandle, st: State<'_, AppState>, ag: State<'_, A
         Err(_) => return Ok(false),
     };
     Ok(once(&c, "hello", Value::Null, Duration::from_secs(6)).await.is_ok())
+}
+
+/// A byte stream to a port on the machine (normally its SSH server), carried over the agent connection, so the
+/// terminal works from anywhere the agent does. Hands back one end of an in-memory pipe for the SSH client to use.
+pub async fn open_stream(app: &AppHandle, id: &str, port: u16) -> Result<tokio::io::DuplexStream, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let st = app.state::<AppState>();
+    let ag = app.state::<Agents>();
+    let c = conn_for(app, &st, &ag, id).await?;
+    let res = once(&c, "tcp.open", serde_json::json!({ "port": port }), Duration::from_secs(15)).await?;
+    let ch = res["ch"].as_u64().ok_or("The machine did not open the connection")? as u32;
+    let (rtx, mut rrx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    {
+        let mut g = c.chans.lock().unwrap();
+        for d in g.early.remove(&ch).unwrap_or_default() {
+            let _ = rtx.send(d);
+        }
+        g.map.insert(ch, rtx);
+    }
+    let (near, far) = tokio::io::duplex(256 * 1024);
+    let (mut far_r, mut far_w) = tokio::io::split(far);
+    let c_in = c.clone();
+    tokio::spawn(async move {
+        while let Some(d) = rrx.recv().await {
+            if far_w.write_all(&d).await.is_err() {
+                break;
+            }
+        }
+        let _ = far_w.shutdown().await;
+    });
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 16 * 1024];
+        loop {
+            match far_r.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if c_in.tx.lock().await.send(&Msg::Data { ch, data: buf[..n].to_vec() }).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        c_in.chans.lock().unwrap().map.remove(&ch);
+        let _ = c_in.tx.lock().await.send(&Msg::Close { ch }).await;
+    });
+    Ok(near)
 }

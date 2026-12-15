@@ -1,6 +1,10 @@
 //! The agent's network side: accepts paired Fleet apps and answers their requests.
 use crate::{screen, sys};
 use fleet_proto::{accept, Key, Msg, PORT};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -16,6 +20,9 @@ enum Ctl {
 struct Conn {
     ctl: mpsc::UnboundedSender<Ctl>,
     run: Mutex<Option<Arc<screen::Run>>>,
+    /// Forwarded TCP connections (SSH from the app): channel number -> bytes to write to the local socket.
+    chans: std::sync::Mutex<HashMap<u32, mpsc::UnboundedSender<Vec<u8>>>>,
+    next_ch: AtomicU32,
 }
 
 /// Loopback-only WebSocket door for the Cloudflare Tunnel (see tunnel.rs). Same handshake, same key.
@@ -62,7 +69,7 @@ pub async fn serve(key: Key) -> std::io::Result<()> {
 
 pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
     let (ctl_tx, mut ctl_rx) = mpsc::unbounded_channel::<Ctl>();
-    let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None) });
+    let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), chans: Default::default(), next_ch: AtomicU32::new(1) });
 
     let writer = tokio::spawn(async move {
         let mut frames: Option<watch::Receiver<Option<Arc<screen::Frame>>>> = None;
@@ -91,6 +98,19 @@ pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) 
     });
 
     while let Ok(m) = rx.recv().await {
+        match &m {
+            Msg::Data { ch, data } => {
+                if let Some(w) = conn.chans.lock().unwrap().get(ch) {
+                    let _ = w.send(data.clone());
+                }
+                continue;
+            }
+            Msg::Close { ch } => {
+                conn.chans.lock().unwrap().remove(ch);
+                continue;
+            }
+            _ => {}
+        }
         if let Msg::Req { id, method, params } = m {
             let conn = conn.clone();
             tokio::spawn(async move {
@@ -101,6 +121,7 @@ pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) 
             });
         }
     }
+    conn.chans.lock().unwrap().clear();
     if conn.run.lock().await.take().is_some() {
         screen::release().await;
     }
@@ -113,6 +134,7 @@ fn screen_opts(p: &Value) -> (u32, u32, u32) {
 
 async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String> {
     match method {
+        "tcp.open" => tcp_open(p, conn).await,
         "hello" => Ok(json!({"name": sys::hostname(), "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id()})),
         "stats" => sys::stats().await,
         "procs" => sys::procs().await,
@@ -176,4 +198,44 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
         }
         _ => Err(format!("unknown request {method}")),
     }
+}
+
+/// Opens a connection to a port on this machine (normally sshd) and relays it to the app, so the terminal
+/// works through the same encrypted link as everything else, from anywhere.
+async fn tcp_open(p: &Value, conn: &Arc<Conn>) -> Result<Value, String> {
+    let port = p["port"].as_u64().filter(|&x| x > 0 && x < 65536).ok_or("port missing")? as u16;
+    if conn.chans.lock().unwrap().len() >= 16 {
+        return Err("Too many open connections".into());
+    }
+    let sock = TcpStream::connect(("127.0.0.1", port)).await.map_err(|_| format!("Nothing is listening on port {port} on this machine. Is SSH turned on?"))?;
+    let _ = sock.set_nodelay(true);
+    let (mut rd, mut wr) = sock.into_split();
+    let ch = conn.next_ch.fetch_add(1, Ordering::Relaxed);
+    let (wtx, mut wrx) = mpsc::unbounded_channel::<Vec<u8>>();
+    conn.chans.lock().unwrap().insert(ch, wtx);
+    tokio::spawn(async move {
+        while let Some(d) = wrx.recv().await {
+            if wr.write_all(&d).await.is_err() {
+                break;
+            }
+        }
+        let _ = wr.shutdown().await;
+    });
+    let c = conn.clone();
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; 32 * 1024];
+        loop {
+            match rd.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if c.ctl.send(Ctl::Msg(Msg::Data { ch, data: buf[..n].to_vec() })).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+        c.chans.lock().unwrap().remove(&ch);
+        let _ = c.ctl.send(Ctl::Msg(Msg::Close { ch }));
+    });
+    Ok(json!({ "ch": ch }))
 }

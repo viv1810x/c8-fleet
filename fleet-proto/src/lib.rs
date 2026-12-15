@@ -41,6 +41,10 @@ pub enum Msg {
     Event { name: String, data: Value },
     /// Agent -> app: one JPEG picture of the screen.
     Frame { w: u16, h: u16, jpeg: Vec<u8> },
+    /// Both ways: bytes of a forwarded TCP connection (for SSH) opened with the `tcp.open` request.
+    Data { ch: u32, data: Vec<u8> },
+    /// Both ways: that forwarded connection ended.
+    Close { ch: u32 },
 }
 
 impl Msg {
@@ -55,6 +59,18 @@ impl Msg {
                 },
             ),
             Msg::Event { name, data } => tagged(3, json!({"n": name, "d": data})),
+            Msg::Data { ch, data } => {
+                let mut v = Vec::with_capacity(5 + data.len());
+                v.push(5);
+                v.extend_from_slice(&ch.to_be_bytes());
+                v.extend_from_slice(data);
+                v
+            }
+            Msg::Close { ch } => {
+                let mut v = vec![6];
+                v.extend_from_slice(&ch.to_be_bytes());
+                v
+            }
             Msg::Frame { w, h, jpeg } => {
                 let mut v = Vec::with_capacity(5 + jpeg.len());
                 v.push(4);
@@ -77,6 +93,13 @@ impl Msg {
                 h: u16::from_be_bytes([rest[2], rest[3]]),
                 jpeg: rest[4..].to_vec(),
             });
+        }
+        if kind == 5 || kind == 6 {
+            if rest.len() < 4 {
+                return Err("short channel message".into());
+            }
+            let ch = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]);
+            return Ok(if kind == 5 { Msg::Data { ch, data: rest[4..].to_vec() } } else { Msg::Close { ch } });
         }
         let j: Value = serde_json::from_slice(rest).map_err(|e| e.to_string())?;
         let id = j["i"].as_u64().unwrap_or(0) as u32;

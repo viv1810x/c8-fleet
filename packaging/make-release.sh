@@ -4,6 +4,7 @@
 # Expects the release builds to exist already:
 #   cargo tauri build --no-bundle                         -> src-tauri/target/release/fleet
 #   cargo build --release --manifest-path fleet-agent/Cargo.toml --target x86_64-unknown-linux-musl
+#   cargo build --release --manifest-path fleet-relay/Cargo.toml --target x86_64-unknown-linux-musl   (optional: server program)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/dist-release}"
@@ -17,5 +18,12 @@ cp "$ROOT/packaging/fleet.desktop" "$S/fleet-linux-x86_64/"
 cp "$ROOT/src-tauri/icons/icon.png" "$S/fleet-linux-x86_64/icon.png"
 tar -C "$S" -czf "$OUT/fleet-linux-x86_64.tar.gz" fleet-linux-x86_64
 cp "$ROOT/install.sh" "$OUT/install.sh"
-( cd "$OUT" && sha256sum fleet-linux-x86_64.tar.gz > SHA256SUMS )
+# the headless server program (the relay)
+RELAY="$ROOT/fleet-relay/target/x86_64-unknown-linux-musl/release/fleet-relay"
+if [ -f "$RELAY" ]; then
+  mkdir "$S/fleet-relay-linux-x86_64"; cp "$RELAY" "$S/fleet-relay-linux-x86_64/fleet-relay"
+  tar -C "$S" -czf "$OUT/fleet-relay-linux-x86_64.tar.gz" fleet-relay-linux-x86_64
+  cp "$ROOT/install-relay.sh" "$OUT/install-relay.sh"
+fi
+( cd "$OUT" && sha256sum fleet-linux-x86_64.tar.gz $( [ -f fleet-relay-linux-x86_64.tar.gz ] && echo fleet-relay-linux-x86_64.tar.gz ) > SHA256SUMS )
 ls -la "$OUT"

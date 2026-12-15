@@ -74,6 +74,23 @@ fleet-agent relay set <url>       use your own relay instead
 The relay address is built into each release (`fleet-proto/relay-default.txt`). If this release has none, remote access
 stays off until you deploy the relay or use your own tunnel below.
 
+### Run the relay on your own server
+
+`fleet-relay` is the headless server program behind that relay (no UI, one 0.9 MB static binary). Run it on a server
+and put it on the internet with a Cloudflare Tunnel, which gives it your own domain and HTTPS with no open ports:
+
+```
+gh release download -R viv1810x/c8-fleet -p install-relay.sh -O - | bash    # installs and starts the service
+fleet-relay tunnel install-cloudflared                                      # checksum-verified download
+fleet-relay tunnel set relay.example.com                                    # paste the tunnel token when asked
+curl https://relay.example.com/health                                       # {"ok":true,"agents":0,"sessions":0}
+```
+
+In Cloudflare, give the tunnel a public hostname (`relay.example.com`, service type HTTP, URL `localhost:47900`).
+Then put `wss://relay.example.com` in `fleet-proto/relay-default.txt` and rebuild so every install uses it, or set it per
+machine with `fleet-agent relay set wss://relay.example.com`. It speaks the same protocol as the Cloudflare Worker in
+`relay-worker/`, so you can switch between them without a new release. `/health` shows how many machines are online.
+
 ### Or use your own Cloudflare Tunnel
 
 If you would rather not use the shared relay, you can use your own Cloudflare Tunnel instead.

@@ -66,19 +66,23 @@ impl Shared {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        // never send passwords, keys or host keys over the link
-        Value::Array(
-            list.into_iter()
-                .map(|mut d| {
-                    if let Some(o) = d.as_object_mut() {
-                        for k in ["pass", "key", "hostKey", "agentKey"] {
-                            o.remove(k);
-                        }
+        // never send passwords, keys or host keys of the other machines over the link
+        let mut out: Vec<Value> = list
+            .into_iter()
+            .map(|mut d| {
+                if let Some(o) = d.as_object_mut() {
+                    for k in ["pass", "key", "hostKey", "agentKey"] {
+                        o.remove(k);
                     }
-                    d
-                })
-                .collect(),
-        )
+                }
+                d
+            })
+            .collect();
+        // this computer itself is the exception: the phone is paired (with a code from this screen), so it gets what the QR code holds
+        if let Some(me) = this_link().and_then(|l| link_device(&l)) {
+            out.insert(0, me);
+        }
+        Value::Array(out)
     }
 }
 
@@ -191,6 +195,93 @@ fn local_ips() -> Vec<String> {
         }
     }
     v
+}
+
+
+// ---------- this computer: the details the phone needs to add it ----------
+
+fn agent_candidates() -> Vec<String> {
+    let mut v = vec![];
+    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+        v.push(d.join("fleet-agent").to_string_lossy().to_string());
+    }
+    if let Some(h) = std::env::var_os("HOME") {
+        v.push(PathBuf::from(h).join(".local/bin/fleet-agent").to_string_lossy().to_string());
+    }
+    v.push("fleet-agent".to_string());
+    v
+}
+
+/// The same link `fleet-qr` shows (address, SSH details, agent key, tunnel and relay), from the installed Fleet Agent.
+fn this_link() -> Option<String> {
+    for c in agent_candidates() {
+        if let Ok(o) = Command::new(&c).args(["qr", "--link"]).output() {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if o.status.success() && s.starts_with("fleet://add") {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+fn pdec(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 3 <= b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(if b[i] == b'+' { b' ' } else { b[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn link_device(link: &str) -> Option<Value> {
+    let q = link.split_once('?')?.1;
+    let mut m: HashMap<&str, String> = HashMap::new();
+    for kv in q.split('&') {
+        if let Some((k, v)) = kv.split_once('=') {
+            m.insert(k, pdec(v));
+        }
+    }
+    let g = |k: &str| m.get(k).cloned().unwrap_or_default();
+    Some(json!({
+        "name": g("n"), "host": g("h"), "kind": if g("k").is_empty() { "Linux".to_string() } else { g("k") },
+        "group": if g("g") == "server" { "server" } else { "pc" },
+        "ssh": g("s") != "0", "sshPort": g("p").parse::<u16>().unwrap_or(22), "user": g("u"), "mac": g("m"),
+        "agentPort": g("ap").parse::<u16>().unwrap_or(0), "agentKey": g("ak"), "agentHost": g("th"), "agentRelay": g("rl"), "tsHost": g("ts"),
+        "self": true
+    }))
+}
+
+/// One QR code for the computer: adds this computer on the phone AND pairs the phone with this app.
+#[tauri::command]
+pub async fn this_computer(sh: State<'_, Link>) -> Result<Value, String> {
+    let sh = sh.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let code = sh.code.lock().unwrap().0.clone();
+        let ips = local_ips();
+        let base = this_link();
+        let agent = base.is_some();
+        let payload = match base {
+            Some(l) => format!("{l}&pr={}&pp={}&pc={}", ips.join(","), PORT, code),
+            None => format!("fleet://pair?h={}&p={}&c={}", ips.join(","), PORT, code),
+        };
+        let qr = qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::L)
+            .map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(260, 260).quiet_zone(true).build())
+            .unwrap_or_default();
+        let name = std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "This computer".into());
+        Ok(json!({ "qr": qr, "agent": agent, "name": name, "code": code, "ips": ips }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---------- desktop commands ----------

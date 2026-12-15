@@ -353,6 +353,10 @@ async function handleScan(text) {
         ctrlUrl: q.get('c') || '', mac: q.get('m') || '', agentPort: parseInt(q.get('ap')) || 0, agentKey: q.get('ak') || '', agentHost: q.get('th') || '', agentRelay: q.get('rl') || '', tsHost: q.get('ts') || '',
       };
       if (!nd.host) return toast('That QR code has no address in it.');
+      if (q.get('pc')) { // the computer app's code: pair this phone with it too
+        try { await invoke('pair_with', { hosts: (q.get('pr') || '').split(',').filter(Boolean), port: parseInt(q.get('pp')) || null, code: q.get('pc') }); startInbox(); toast('Paired with ' + (nd.name || 'the computer'), 2500, ''); }
+        catch (e) { toast('Added, but could not pair with the computer app: ' + nice(e), 5000); }
+      }
       const old = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort);
       if (old) {
         tab = groupOf(old); store.set('fleetTab', tab);
@@ -384,9 +388,10 @@ async function renderLink() { try { if (isDesktop) await renderDesktopLink(); el
 async function renderDesktopLink() {
   $('l-title').textContent = 'Phone';
   const info = await invoke('pairing_info');
+  const tc = await invoke('this_computer').catch(() => null);
   $('l-body').textContent = '';
-  const b = box('<b>Pair a phone</b><p>On the phone open Fleet, tap the link icon and scan this code. You only do this once.</p>' +
-    '<div class="qr">' + info.qr + '</div><p style="text-align:center">or enter this code on the phone</p><p>Address: <b>' + esc(info.ips.join('  or  ')) + '</b></p><div class="code">' + esc(info.code) + '</div>');
+  const b = box('<b>' + (tc && tc.agent ? 'Add this computer to your phone' : 'Pair a phone') + '</b><p>' + (tc && tc.agent ? 'On the phone open Fleet, tap Add, then Scan a QR code, and scan this. It adds this computer and pairs your phone with this app in one step.' : 'On the phone open Fleet, tap the link icon and scan this code. You only do this once.') + ' Keep the code private.</p>' +
+    '<div class="qr">' + (tc ? tc.qr : info.qr) + '</div><p style="text-align:center">or enter this code on the phone</p><p>Address: <b>' + esc(info.ips.join('  or  ')) + '</b></p><div class="code">' + esc(info.code) + '</div>');
   btn(b, 'New code', async () => { await invoke('new_code'); renderLink(); });
   if (!info.phones.length) box('<p>No phones paired yet.</p>');
   for (const ph of info.phones) {
@@ -418,7 +423,7 @@ async function renderPhoneLink() {
         const list = await invoke('desktop_devices'); let n = 0;
         for (const d of list) {
           if (devices.some((x) => x.host === d.host && x.name === d.name)) continue;
-          d.id = ''; await invoke('save_device', { device: d }); n++;
+          delete d.self; d.id = ''; await invoke('save_device', { device: d }); n++;
         }
         await load(); toast(n + ' added. Passwords are not copied, Fleet asks for them when you connect.', 6000, '');
       } catch (e) { toast(nice(e), 6000); }
@@ -434,8 +439,18 @@ async function renderPhoneLink() {
   }
   if (dl) notifBox();
 }
+// the computer we just paired with is a machine too: add it (with its remote-control key) if it is not there yet
+async function importSelf() {
+  try {
+    const me = (await invoke('desktop_devices')).find((d) => d.self); if (!me) return false;
+    delete me.self;
+    const old = devices.find((x) => x.host === me.host && (x.sshPort || 22) === (me.sshPort || 22));
+    if (old) { await invoke('save_device', { device: { ...old, agentKey: me.agentKey, agentPort: me.agentPort, agentHost: me.agentHost, agentRelay: me.agentRelay, tsHost: me.tsHost } }); await load(); return false; }
+    me.id = ''; await invoke('save_device', { device: me }); await load(); return true;
+  } catch { return false; }
+}
 async function doPair(hosts, code) {
-  try { const name = await invoke('pair_with', { hosts, port: null, code }); toast('Paired with ' + name, 3500, ''); startInbox(); openLink(); }
+  try { const name = await invoke('pair_with', { hosts, port: null, code }); startInbox(); const added = await importSelf(); toast('Paired with ' + name + (added ? ' and added it to your machines' : ''), 4000, ''); openLink(); }
   catch (e) { toast('Pairing failed: ' + nice(e), 6000); }
 }
 function notifBox() {
@@ -836,7 +851,7 @@ function intro(first) {
     ['monitor', 'Control it from here', '<p>Fleet Agent runs on each machine and gives you the screen with mouse and keyboard, power (lock, sleep, restart, shut down), volume and media, brightness, keep-awake, running programs and files.</p><p>It is built into Fleet, so you need no other remote-desktop app. Everything is encrypted with a key from the QR code.</p>'],
     ['scan', 'Add a machine with a QR code', '<div class="step"><em>1</em><span>On the machine, open a terminal and run:</span></div><code>fleet-qr</code><div class="step"><em>2</em><span>' + (mobile ? 'Here, tap Add, then Scan a QR code, and point the camera at the terminal.' : 'On your phone, open Fleet and tap Add, then scan the code.') + '</span></div><div class="step"><em>3</em><span>Check the details and tap Save. Fleet asks for the password when you first connect.</span></div>'],
     ['monitor', 'Computers and servers', '<p><b>Computers</b> are your desktops and laptops. <b>Servers</b> are the machines that stay on all the time.</p><p>fleet-qr puts each one in the right tab, and you can move it any time under Edit.</p>'],
-    ['phone', 'Connect phone and computer', '<p>Install Fleet on your computer too, then tap the link icon on both to pair once.</p><p>After that your phone’s notifications can show on the computer, you can send text to the phone, and mirror and control its screen.</p>'],
+    ['phone', 'Connect phone and computer', '<p>Open Fleet on your computer and scan the code it shows (Add, then Scan a QR code). One scan adds that computer to your phone and pairs the two apps.</p><p>After that your phone’s notifications can show on the computer, you can send text to the phone, and mirror and control its screen. Your phone can then control every computer you pair with, and they can all live in the same list.</p>'],
     ['download', 'Install on your computer', (mobile && FLEET_DOWNLOAD ? '<p>Get the computer version here:</p><code>' + esc(FLEET_DOWNLOAD) + '</code>' : '') + '<p>On Linux, from a terminal:</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash</code><p>On a server (no desktop libraries):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server</code><p class="small">Needs the GitHub CLI signed in, because the repo is private. Tap a command to select it.</p>'],
   ];
   let i = 0;
@@ -983,8 +998,10 @@ async function openPhone() {
   await refreshPhones().catch(() => {});
   const ph = phones.find((p) => p.adb);
   if (!phones.length) {
-    add('<div class="banner"><b>No phone paired yet</b><p>Open Fleet on your phone, tap the link icon and scan the code shown here. You only do this once.</p></div>');
-    const x = document.createElement('button'); x.className = 'btn pri'; x.textContent = 'Show the pairing code'; x.onclick = () => { $('linkbtn').click(); }; b.appendChild(x); return;
+    const tc = await invoke('this_computer').catch(() => null);
+    const bx = add('<div class="banner"><b>Connect your phone</b><p>On your phone open Fleet, tap Add, then Scan a QR code, and scan this. It adds this computer to your phone and pairs the two, so you can also control the phone from here.</p></div>');
+    if (tc) { const q = document.createElement('div'); q.className = 'qr'; q.innerHTML = tc.qr; bx.appendChild(q); }
+    const x = document.createElement('button'); x.className = 'btn ghost'; x.textContent = 'Other ways to pair'; x.onclick = () => { $('linkbtn').click(); }; bx.appendChild(x); return;
   }
   if (!ph) {
     add('<div class="banner"><b>One more step: screen control</b><p>On the phone open Settings › Developer options › Wireless debugging, then in Fleet choose “Set up screen control”. You do this once.</p></div>');

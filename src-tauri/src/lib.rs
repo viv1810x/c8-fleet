@@ -368,7 +368,7 @@ pub fn run() {
             ssh_open, ssh_input, ssh_resize, ssh_close,
             link::is_desktop, link::pairing_info, link::new_code, link::forget_phone, link::send_to_phone,
             link::set_phone_adb, link::adb_setup, link::adb_connect, link::mirror, phone::phone_tools, phone::install_phone_tools, phone::phone_info, phone::phone_do,
-            link::pair_with, link::desktop_link, link::unpair_desktop, link::inbox_poll, link::desktop_devices
+            link::this_computer, link::pair_with, link::desktop_link, link::unpair_desktop, link::inbox_poll, link::desktop_devices
         ])
         .run(tauri::generate_context!())
         .expect("error while running Fleet");

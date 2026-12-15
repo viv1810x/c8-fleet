@@ -57,7 +57,26 @@ Download `fleet-*-android.apk` from the latest release and open it
 (allow installs from this source when Android asks). Updates install over the old version.
 On Android 17 and later, allow "Nearby devices" when asked, so Fleet can reach machines on your network.
 
-## Reach your machines from anywhere (Cloudflare Tunnel)
+## Reach your machines from anywhere
+
+**Built in, nothing to set up.** Fleet Agent connects out to the Fleet relay, and the app finds it there, so a machine you
+paired with the QR code works from outside your home network too, without Tailscale, a VPN or an open port. Everything is
+end-to-end encrypted with the pairing key, so the relay only carries ciphertext (details and how to run the relay in
+[relay-worker/](relay-worker/README.md)). Fleet always tries the direct connection first (2.5 seconds), then the relay.
+A machine reached remotely shows "via relay" and starts the screen at lower quality.
+
+```
+fleet-agent relay status          what it uses
+fleet-agent relay off             don't use the relay on this machine (it stays reachable on the home network)
+fleet-agent relay set <url>       use your own relay instead
+```
+
+The relay address is built into each release (`fleet-proto/relay-default.txt`). If this release has none, remote access
+stays off until you deploy the relay or use your own tunnel below.
+
+### Or use your own Cloudflare Tunnel
+
+If you would rather not use the shared relay, you can use your own Cloudflare Tunnel instead.
 
 On your home network Fleet connects directly. To control a machine from outside it, without Tailscale or any VPN,
 use a free Cloudflare Tunnel. Fleet Agent carries its encrypted protocol over a WebSocket through the tunnel, so
@@ -114,7 +133,8 @@ fleet-agent install-service   install and start it as a systemd user service
 fleet-agent uninstall-service stop and remove it
 fleet-agent qr                show the QR code (same as fleet-qr)
 fleet-agent reset-key         create a new pairing key
-fleet-agent tunnel ...        Cloudflare Tunnel: set <hostname> <token> | status | off | install-cloudflared
+fleet-agent relay ...         remote access through the Fleet relay: status | on | off | set <url> | reset
+fleet-agent tunnel ...        your own Cloudflare Tunnel: set <hostname> <token> | status | off | install-cloudflared
 ```
 
 ## Build

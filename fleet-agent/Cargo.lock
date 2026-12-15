@@ -344,6 +344,7 @@ dependencies = [
 name = "fleet-proto"
 version = "0.3.0"
 dependencies = [
+ "blake2",
  "futures-util",
  "serde_json",
  "snow",

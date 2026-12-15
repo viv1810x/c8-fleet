@@ -6,7 +6,7 @@ const show = (id) => {
   for (const s of document.querySelectorAll('.screen')) s.hidden = dt && s.id === 'list' ? false : s.id !== id;
   if (dt) $('welcome').hidden = id !== 'list';
 };
-let devices = [], status = {}, editing = null;
+let devices = [], status = {}, editing = null, editRelay = '', remoteState = {};
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
 let tab = store.get('fleetTab') === 'server' ? 'server' : 'pc';
@@ -114,7 +114,11 @@ async function refreshStatus() {
   await Promise.all(devices.map(async (d) => {
     const port = d.statusPort || (d.agentKey ? d.agentPort || 47801 : d.ssh ? d.sshPort || 22 : 80);
     try { status[d.id] = await invoke('check_port', { host: d.host, port }); } catch { status[d.id] = false; }
-    if (!status[d.id] && d.agentKey && d.agentHost) { try { status[d.id] = await invoke('agent_ping', { id: d.id }); } catch { status[d.id] = false; } }
+    if (!status[d.id] && d.agentKey) {
+      const r = remoteState[d.id];
+      if (r && Date.now() - r.t < 120000) status[d.id] = r.ok;
+      else { let ok = false; try { ok = await invoke('agent_ping', { id: d.id }); } catch {} remoteState[d.id] = { ok, t: Date.now() }; status[d.id] = ok; }
+    }
   }));
   if (!$('list').hidden) render();
 }
@@ -166,7 +170,7 @@ function edit(d) {
   e.ssh.checked = !!v.ssh; e.sshPort.value = v.sshPort || 22; e.user.value = v.user || '';
   e.pass.value = v.pass || ''; e.key.value = v.key || ''; e.ctrlUrl.value = v.ctrlUrl || '';
   e.mac.value = v.mac || ''; e.statusPort.value = v.statusPort || '';
-  e.agentPort.value = v.agentPort || ''; e.agentKey.value = v.agentKey || ''; e.agentHost.value = v.agentHost || '';
+  e.agentPort.value = v.agentPort || ''; e.agentKey.value = v.agentKey || ''; e.agentHost.value = v.agentHost || ''; editRelay = v.agentRelay || '';
   $('e-title').textContent = d ? 'Edit machine' : 'New machine';
   $('e-delete').hidden = !d; sshVis(); show('edit'); $('form').scrollTop = 0;
 }
@@ -180,7 +184,7 @@ $('e-save').onclick = async () => {
     id: editing ? editing.id : '', name: e.name.value.trim(), host: e.host.value.trim(), kind: e.kind.value, group: e.group.value,
     ssh: e.ssh.checked, sshPort: parseInt(e.sshPort.value) || 22, user: e.user.value.trim(), pass: e.pass.value,
     key: e.key.value, hostKey: '', ctrlUrl: e.ctrlUrl.value.trim(), mac: e.mac.value.trim(),
-    statusPort: parseInt(e.statusPort.value) || 0, agentPort: parseInt(e.agentPort.value) || 0, agentKey: e.agentKey.value.trim(), agentHost: e.agentHost.value.trim(),
+    statusPort: parseInt(e.statusPort.value) || 0, agentPort: parseInt(e.agentPort.value) || 0, agentKey: e.agentKey.value.trim(), agentHost: e.agentHost.value.trim(), agentRelay: editRelay,
   };
   try { await invoke('save_device', { device: dev }); } catch (x) { return toast(nice(x)); }
   tab = dev.group; store.set('fleetTab', tab);
@@ -340,14 +344,14 @@ async function handleScan(text) {
       const nd = {
         name: q.get('n') || '', host: q.get('h') || '', kind, group: q.get('g') === 'server' ? 'server' : 'pc',
         ssh: q.get('s') !== '0', sshPort: parseInt(q.get('p')) || 22, user: q.get('u') || '',
-        ctrlUrl: q.get('c') || '', mac: q.get('m') || '', agentPort: parseInt(q.get('ap')) || 0, agentKey: q.get('ak') || '', agentHost: q.get('th') || '',
+        ctrlUrl: q.get('c') || '', mac: q.get('m') || '', agentPort: parseInt(q.get('ap')) || 0, agentKey: q.get('ak') || '', agentHost: q.get('th') || '', agentRelay: q.get('rl') || '',
       };
       if (!nd.host) return toast('That QR code has no address in it.');
       const old = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort);
       if (old) {
         tab = groupOf(old); store.set('fleetTab', tab);
-        if (nd.agentKey && (old.agentKey !== nd.agentKey || (old.agentHost || '') !== nd.agentHost)) {
-          const upd = { ...old, agentKey: nd.agentKey, agentPort: nd.agentPort, agentHost: nd.agentHost };
+        if (nd.agentKey && (old.agentKey !== nd.agentKey || (old.agentHost || '') !== nd.agentHost || (old.agentRelay || '') !== nd.agentRelay)) {
+          const upd = { ...old, agentKey: nd.agentKey, agentPort: nd.agentPort, agentHost: nd.agentHost, agentRelay: nd.agentRelay };
           await invoke('save_device', { device: upd }); await load();
           toast('Fleet Agent paired with ' + (old.name || old.host), 3500, '');
           return openMachine(devices.find((x) => x.id === old.id) || upd);
@@ -357,7 +361,7 @@ async function handleScan(text) {
       tab = nd.group; store.set('fleetTab', tab);
       edit(null); const e = f();
       e.name.value = nd.name; e.host.value = nd.host; e.kind.value = nd.kind === 'Server' ? 'Linux' : nd.kind; e.group.value = nd.group;
-      e.ssh.checked = nd.ssh; e.sshPort.value = nd.sshPort; e.user.value = nd.user; e.ctrlUrl.value = nd.ctrlUrl; e.mac.value = nd.mac; e.agentPort.value = nd.agentPort || ''; e.agentKey.value = nd.agentKey; e.agentHost.value = nd.agentHost; sshVis();
+      e.ssh.checked = nd.ssh; e.sshPort.value = nd.sshPort; e.user.value = nd.user; e.ctrlUrl.value = nd.ctrlUrl; e.mac.value = nd.mac; e.agentPort.value = nd.agentPort || ''; e.agentKey.value = nd.agentKey; e.agentHost.value = nd.agentHost; editRelay = nd.agentRelay; sshVis();
       $('e-title').textContent = 'New from QR';
       return;
     }
@@ -515,7 +519,7 @@ async function loadStats() {
     box.innerHTML = '<div class="stats">' + stat(Math.round(s.cpu) + '%', 'Processor · ' + s.cores + ' cores', s.cpu) + stat(fmtB(memU), 'Memory of ' + fmtB(s.memTotal), memU / s.memTotal * 100) +
       (disk ? stat(fmtB(disk.free), 'Free of ' + fmtB(disk.total), 100 - disk.free / disk.total * 100) : '') + (s.temp != null ? stat(Math.round(s.temp) + '°C', 'Temperature', s.temp) : stat(fmtUp(s.uptime), 'Uptime')) + '</div>' +
       '<div class="sub2"></div>';
-    invoke('agent_route', { id: cur.id }).then((r) => { const el = document.querySelector('#m-body .mhead .s'); if (el && cur) el.textContent = cur.host + (r === 'tunnel' ? ' · via tunnel' : ''); }).catch(() => {});
+    invoke('agent_route', { id: cur.id }).then((r) => { const el = document.querySelector('#m-body .mhead .s'); if (el && cur) el.textContent = cur.host + (r === 'tunnel' ? ' · via tunnel' : r === 'relay' ? ' · via relay' : ''); }).catch(() => {});
     box.querySelector('.sub2').textContent = s.os + ' · up ' + fmtUp(s.uptime) + ' · load ' + (s.load || []).map((x) => x.toFixed(1)).join(' ') + (s.battery && s.battery.percent != null ? ' · battery ' + s.battery.percent + '% ' + (s.battery.status || '') : '');
   } catch (e) { if (!box.querySelector('.stats')) msgIn(box, agentErr(e)); }
 }
@@ -659,7 +663,7 @@ async function openViewer(d) {
     const ch = new T.core.Channel(); ch.onmessage = onFrame; vw.ch = ch;
     await invoke('agent_sink', { id: d.id, onFrame: ch });
     const route = await invoke('agent_route', { id: d.id });
-    if (route === 'tunnel' && !vw.custom) vw.params = { maxw: 960, fps: 10, quality: 40 };
+    if (route !== 'lan' && !vw.custom) vw.params = { maxw: 960, fps: 10, quality: 40 };
     await A('screen.start', vw.params);
     if (!isMobile()) setTimeout(() => $('v-text').focus(), 100);
   } catch (e) {

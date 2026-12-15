@@ -16,6 +16,10 @@ use tokio::{
 
 #[cfg(feature = "ws")]
 mod wsio;
+#[cfg(feature = "tls")]
+mod relay;
+#[cfg(feature = "tls")]
+pub use relay::{connect_relay, serve_relay};
 
 type BoxW = Box<dyn AsyncWrite + Send + Unpin>;
 type BoxR = Box<dyn AsyncRead + Send + Unpin>;
@@ -253,6 +257,20 @@ pub async fn accept_ws(stream: TcpStream, key: &Key, timeout: Duration) -> io::R
 pub async fn connect_ws(url: &str, key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)> {
     let (ws, _) = tokio::time::timeout(timeout, tokio_tungstenite::connect_async(url)).await.map_err(|_| err("connection timed out"))?.map_err(err)?;
     connect_stream(wsio::WsIo::new(ws), key, timeout).await
+}
+
+/// The relay address built into this release, if the maintainer set one in `relay-default.txt`.
+pub fn default_relay() -> Option<String> {
+    include_str!("../relay-default.txt").lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_string)
+}
+
+/// Where this key's agent meets apps on the relay: a hash of the key, so only key holders can find it.
+pub fn relay_id(key: &Key) -> String {
+    use blake2::{Blake2s256, Digest};
+    let mut h = Blake2s256::new();
+    h.update(b"fleet-relay-id-v1");
+    h.update(key);
+    h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Keys travel in links as URL-safe base64 without padding.

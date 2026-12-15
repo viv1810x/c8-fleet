@@ -13,7 +13,7 @@ base64 = "0.22"
 getrandom = "0.2"
 libc = "0.2"
 qrcode = { version = "0.14", default-features = false }
-fleet-proto = { path = "../fleet-proto", features = ["ws"] }
+fleet-proto = { path = "../fleet-proto", features = ["tls"] }
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
 

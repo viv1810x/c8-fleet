@@ -5,11 +5,12 @@ edition = "2021"
 description = "Wire protocol shared by Fleet Agent and the Fleet app: Noise-encrypted framed messages"
 
 [dependencies]
-tokio = { version = "1", features = ["net", "io-util", "time"] }
+tokio = { version = "1", features = ["net", "io-util", "time", "macros", "rt", "sync"] }
 snow = "0.9"
 serde_json = "1"
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"], optional = true }
+blake2 = "0.10"
 
 [workspace]
 

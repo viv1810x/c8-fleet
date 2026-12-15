@@ -1,7 +1,7 @@
 //! The app's side of Fleet Agent: one encrypted connection per machine, request/response calls,
 //! and a stream of screen frames that is forwarded to the web UI.
 use crate::AppState;
-use fleet_proto::{connect, connect_ws, key_from_string, Msg, Sender, PORT};
+use fleet_proto::{connect, connect_relay, connect_ws, key_from_string, Msg, Sender, PORT};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -25,7 +25,7 @@ pub struct Conn {
     next: AtomicU32,
     sink: Mutex<Option<Channel<InvokeResponseBody>>>,
     dead: AtomicBool,
-    tunnel: bool,
+    route: &'static str,
 }
 
 #[derive(Default)]
@@ -42,21 +42,46 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
     let dev = st.read().into_iter().find(|d| d.id == id).ok_or("Unknown machine")?;
     let key = key_from_string(&dev.agent_key).ok_or("This machine is not paired with Fleet Agent yet. Scan its QR code (run fleet-qr on it).")?;
     let port = if dev.agent_port == 0 { PORT } else { dev.agent_port };
-    // On the home network the direct connection wins. Away from home it fails fast, and the tunnel takes over.
+    // 1) On the home network the direct connection wins and answers at once.
+    // 2) Away from home it fails fast, then your own tunnel is tried (if you set one up).
+    // 3) Then the built-in Fleet relay, which needs no setup.
     let host = dev.agent_host.trim().trim_start_matches("https://").trim_start_matches("wss://").trim_end_matches('/').to_string();
-    let (tx, mut rx, tunnel) = if host.is_empty() {
-        let (t, r) = connect((dev.host.as_str(), port), &key, Duration::from_secs(6)).await.map_err(|e| format!("AGENT:{}", e))?;
-        (t, r, false)
-    } else {
-        match connect((dev.host.as_str(), port), &key, Duration::from_millis(2500)).await {
-            Ok((t, r)) => (t, r, false),
-            Err(lan) => match connect_ws(&format!("wss://{host}"), &key, Duration::from_secs(12)).await {
-                Ok((t, r)) => (t, r, true),
-                Err(e) => return Err(format!("AGENT:{}", if lan.to_string().contains("pairing key") { lan.to_string() } else { format!("Could not reach it through the tunnel ({e})") })),
-            },
+    let relay = Some(dev.agent_relay.trim().to_string()).filter(|r| !r.is_empty()).or_else(fleet_proto::default_relay);
+    let remote = !host.is_empty() || relay.is_some();
+    let lan = connect((dev.host.as_str(), port), &key, Duration::from_millis(if remote { 2500 } else { 6000 })).await;
+    let (tx, mut rx, route) = match lan {
+        Ok((t, r)) => (t, r, "lan"),
+        Err(lan_err) => {
+            let wrong_key = lan_err.to_string().contains("pairing key");
+            if !remote || wrong_key {
+                return Err(format!("AGENT:{lan_err}"));
+            }
+            let mut last = lan_err.to_string();
+            let mut got = None;
+            if !host.is_empty() {
+                match connect_ws(&format!("wss://{host}"), &key, Duration::from_secs(12)).await {
+                    Ok((t, r)) => got = Some((t, r, "tunnel")),
+                    Err(e) => last = format!("Could not reach it through the tunnel ({e})"),
+                }
+            }
+            if got.is_none() {
+                if let Some(url) = &relay {
+                    match connect_relay(url, &key, Duration::from_secs(15)).await {
+                        Ok((t, r)) => got = Some((t, r, "relay")),
+                        Err(e) => {
+                            let m = e.to_string();
+                            last = if m.contains("1013") || m.contains("offline") || m.contains("handshake") { "It looks offline, or its Fleet Agent is not connected to the relay".to_string() } else { format!("Could not reach it through the relay ({m})") };
+                        }
+                    }
+                }
+            }
+            match got {
+                Some(g) => g,
+                None => return Err(format!("AGENT:{last}")),
+            }
         }
     };
-    let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), sink: Mutex::new(None), dead: AtomicBool::new(false), tunnel });
+    let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), sink: Mutex::new(None), dead: AtomicBool::new(false), route });
     let c2 = c.clone();
     let (app2, id2) = (app.clone(), id.to_string());
     tokio::spawn(async move {
@@ -167,11 +192,11 @@ pub fn save_chunk(name: String, data: String, first: bool) -> Result<String, Str
     Ok(path.to_string_lossy().to_string())
 }
 
-/// "lan" or "tunnel" for a live connection, "" if there is none.
+/// "lan", "tunnel" or "relay" for a live connection, "" if there is none.
 #[tauri::command]
 pub fn agent_route(ag: State<'_, Agents>, id: String) -> String {
     match ag.conns.lock().unwrap().get(&id) {
-        Some(c) if !c.dead.load(Ordering::Relaxed) => (if c.tunnel { "tunnel" } else { "lan" }).to_string(),
+        Some(c) if !c.dead.load(Ordering::Relaxed) => c.route.to_string(),
         _ => String::new(),
     }
 }

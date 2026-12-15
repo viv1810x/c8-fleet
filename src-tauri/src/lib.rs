@@ -39,6 +39,7 @@ struct Device {
     agent_port: u16,
     agent_key: String,
     agent_host: String,
+    agent_relay: String,
 }
 
 struct AppState {

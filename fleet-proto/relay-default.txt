@@ -1,0 +1,3 @@
+# The Fleet relay every install uses by default (a Cloudflare Worker, see ../relay-worker).
+# Put its address on the next line, like wss://fleet-relay.example.workers.dev, then rebuild.
+# While this is empty, remote access through the relay stays off and only the local network (and your own tunnel) works.

@@ -115,6 +115,7 @@ pub fn run(args: Vec<String>) {
             Ok(k) => {
                 link += &format!("&ap={PORT}&ak={}", key_to_string(&k));
                 if let Some(t) = crate::tunnel::host() { link += &format!("&th={}", pct(&t)); }
+                if let Some(r) = crate::relay::custom_url() { link += &format!("&rl={}", pct(&r)); }
             }
             Err(e) => eprintln!("Could not read the agent key: {e}"),
         }

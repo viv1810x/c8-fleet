@@ -43,6 +43,7 @@ pub async fn serve(key: Key) -> std::io::Result<()> {
     let l = TcpListener::bind(("0.0.0.0", PORT)).await?;
     tokio::spawn(serve_ws(key));
     tokio::spawn(crate::tunnel::supervise());
+    tokio::spawn(crate::relay::supervise(key));
     eprintln!("fleet-agent {} listening on port {PORT}", env!("CARGO_PKG_VERSION"));
     loop {
         let (sock, peer) = l.accept().await?;
@@ -59,7 +60,7 @@ pub async fn serve(key: Key) -> std::io::Result<()> {
     }
 }
 
-async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
+pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
     let (ctl_tx, mut ctl_rx) = mpsc::unbounded_channel::<Ctl>();
     let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None) });
 

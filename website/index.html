@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet · Remote control for your Linux machines, from your phone</title>
+<meta name="description" content="See and control your computers and servers from anywhere: screen with trackpad and keyboard, terminal, power, files and more. Linux and Android.">
+<style>
+:root{--bg:#0b0c10;--s1:#14161c;--s2:#1c1f27;--line:#ffffff14;--tx:#f2f3f7;--tx2:#a3a8b8;--acc:#7a5cff;--acc2:#a18cff;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+body:before{content:"";position:fixed;inset:0;background:radial-gradient(60% 50% at 15% 0,#7a5cff33,transparent 70%),radial-gradient(50% 40% at 100% 20%,#2f7cff26,transparent 70%);pointer-events:none;z-index:-1}
+a{color:var(--acc2);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:1080px;margin:0 auto;padding:0 22px}
+nav{display:flex;align-items:center;justify-content:space-between;padding:20px 0}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px;color:var(--tx)}
+.logo i{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--acc),#4b8bff);display:grid;place-items:center}
+.logo svg{width:18px;height:18px}
+nav .links{display:flex;gap:22px;font-size:15px}nav .links a{color:var(--tx2)}nav .links a:hover{color:var(--tx);text-decoration:none}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:14px 24px;border-radius:14px;font-weight:700;font-size:16px;border:1px solid var(--line);background:var(--s2);color:var(--tx);cursor:pointer}
+.btn.pri{background:linear-gradient(135deg,var(--acc),#5b7cff);border:0;color:#fff;box-shadow:0 10px 30px #7a5cff55}
+.btn:hover{text-decoration:none;filter:brightness(1.1)}
+.hero{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center;padding:50px 0 70px}
+h1{font-size:clamp(34px,5.2vw,58px);line-height:1.05;margin:0 0 18px;letter-spacing:-1.2px}
+h1 em{font-style:normal;background:linear-gradient(120deg,var(--acc2),#6fb1ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{font-size:19px;color:var(--tx2);max-width:34em;margin:0 0 28px}
+.cta{display:flex;gap:12px;flex-wrap:wrap}
+.small{color:var(--tx2);font-size:14px;margin-top:14px}
+/* phone mock */
+.phone{width:min(300px,80%);margin:0 auto;aspect-ratio:9/18.5;border-radius:42px;background:#000;border:9px solid #23262f;box-shadow:0 40px 80px #0009,0 0 0 1px #ffffff14;padding:12px;display:flex;flex-direction:column;gap:9px;position:relative;overflow:hidden}
+.scr{border-radius:14px;aspect-ratio:16/9;background:linear-gradient(135deg,#1d2b64,#f8cdda);position:relative;overflow:hidden}
+.scr:before{content:"";position:absolute;left:8%;top:14%;width:44%;height:50%;background:#ffffffb0;border-radius:6px}
+.scr b{position:absolute;left:62%;top:40%;width:16px;height:16px;border-radius:50%;border:2px solid #fff;background:#fff4}
+.pad{flex:1;display:flex;gap:8px}
+.pad .t{flex:1;border-radius:20px;background:#14161c;background-image:radial-gradient(circle,#ffffff3a 1.4px,transparent 2px);background-size:16px 16px;border:1px solid var(--line)}
+.pad .s{width:25%;display:flex;flex-direction:column;gap:8px}.pad .s i{flex:1;border-radius:14px;background:#1c1f27;border:1px solid var(--line)}
+.pad .s i:last-child{flex:none;height:34px;background:#7a5cff}
+section{padding:60px 0}
+h2{font-size:clamp(26px,3.6vw,38px);margin:0 0 10px;letter-spacing:-.6px}
+.sub{color:var(--tx2);margin:0 0 34px;max-width:40em}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:20px;padding:24px}
+.card .ic{width:44px;height:44px;border-radius:13px;background:#7a5cff26;color:var(--acc2);display:grid;place-items:center;margin-bottom:14px}
+.card svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.card h3{margin:0 0 6px;font-size:18px}.card p{margin:0;color:var(--tx2);font-size:15px}
+.dl{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.dl .card{padding:28px}
+.dl h3{font-size:22px}
+code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+pre{background:#07080b;border:1px solid var(--line);border-radius:12px;padding:14px 16px;overflow-x:auto;font-size:13.5px;margin:12px 0;color:#d7dcff;white-space:pre-wrap;word-break:break-all}
+ol{padding-left:20px;color:var(--tx2)}ol li{margin:6px 0}ol b{color:var(--tx)}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;counter-reset:s}
+.steps .card:before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--acc);font-weight:800;margin-bottom:12px}
+.tag{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--acc2);background:#7a5cff22;border-radius:99px;padding:4px 10px;margin-bottom:10px}
+footer{border-top:1px solid var(--line);padding:30px 0 50px;color:var(--tx2);font-size:14px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+@media(max-width:860px){.hero{grid-template-columns:1fr;padding-top:20px}.grid,.steps,.dl{grid-template-columns:1fr}nav .links{display:none}.phone{width:min(260px,70%)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <div class="logo"><i><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></i>Fleet</div>
+    <div class="links"><a href="#features">Features</a><a href="#how">How it works</a><a href="#download">Download</a></div>
+    <a class="btn" href="#download">Get Fleet</a>
+  </nav>
+
+  <header class="hero">
+    <div>
+      <span class="tag">Linux · Android</span>
+      <h1>All your machines, <em>in your pocket.</em></h1>
+      <p class="lead">See and control your computers and servers from your phone: the real screen with a trackpad and keyboard, a terminal, power, files and more. At home or anywhere else, with nothing to set up.</p>
+      <div class="cta"><a class="btn pri" href="#download">Download Fleet</a><a class="btn" href="#features">See what it does</a></div>
+      <p class="small">Encrypted from your phone to your machine. No other remote-desktop app needed.</p>
+    </div>
+    <div class="phone" aria-hidden="true"><div class="scr"><b></b></div><div class="pad"><div class="t"></div><div class="s"><i></i><i></i><i></i></div></div></div>
+  </header>
+</div>
+
+<section id="features"><div class="wrap">
+  <h2>Everything you reach for, in one app</h2>
+  <p class="sub">Fleet Agent runs quietly on each machine. The app on your phone (and on your computer) talks to it directly.</p>
+  <div class="grid">
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><h3>Real remote desktop</h3><p>The screen at its true shape, with a dotted trackpad, left and right click, scrolling and drag. Several monitors show up side by side; tap one to open it.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="3"/><path d="M7 11h.01M11 11h.01M15 11h.01M8 15h8"/></svg></div><h3>A keyboard that has every key</h3><p>Ctrl, Alt, Super, Esc, arrows and F-keys, sent straight to the machine, so shortcuts just work.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div><h3>Terminal</h3><p>A full SSH terminal that works away from home too, through the same secure connection.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/></svg></div><h3>Power</h3><p>Wake a sleeping PC, then lock, sleep, restart or shut it down.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg></div><h3>Files and system</h3><p>Browse and download files, see CPU, memory, disks and running programs, control volume, media and brightness.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3"/><path d="M11 18h2"/></svg></div><h3>Your phone on your computer</h3><p>Show your phone's screen on the computer and control it with the mouse and keyboard, or send it text.</p></div>
+  </div>
+</div></section>
+
+<section id="how"><div class="wrap">
+  <h2>Up and running in a minute</h2>
+  <p class="sub">There is nothing to configure on your router. Away from home, Fleet connects through a secure relay, or through your own Cloudflare Tunnel or Tailscale if you prefer.</p>
+  <div class="steps">
+    <div class="card"><h3>Install on the machine</h3><p>Download Fleet for your computer (below). The installer also sets up the background service, and there is a server option with no desktop libraries.</p></div>
+    <div class="card"><h3>Scan the code</h3><p>Run <code>fleet-qr</code> on the machine to show a code. In the phone app tap Add and point the camera at it.</p></div>
+    <div class="card"><h3>Control it</h3><p>Tap the machine. Screen, terminal, power and files are right there, at home or away.</p></div>
+  </div>
+</div></section>
+
+<section id="download"><div class="wrap">
+  <h2>Download</h2>
+  <p class="sub">Fleet for your computer is downloaded from this page. The Android app comes from Google Play.</p>
+  <div class="dl">
+    <div class="card">
+      <span class="tag">Computer</span>
+      <h3>Fleet for Linux</h3>
+      <p style="color:var(--tx2);margin:0 0 14px">64-bit Linux, desktop or server. Installs the app and the Fleet Agent service.</p>
+      <a class="btn pri" href="downloads/fleet-linux-x86_64.tar.gz" download>Download for Linux</a>
+      <ol>
+        <li>Put <a href="downloads/install.sh" download>install.sh</a>, the download above and <a href="downloads/SHA256SUMS" download>SHA256SUMS</a> in one folder.</li>
+        <li>In a terminal in that folder run:</li>
+      </ol>
+      <pre>FLEET_LOCAL_DIR=. bash install.sh</pre>
+      <p style="color:var(--tx2);font-size:14px;margin:0">On a server with no desktop add <code>--server</code>. The installer checks the file against SHA256SUMS before installing.</p>
+    </div>
+    <div class="card">
+      <span class="tag">Phone</span>
+      <h3>Fleet for Android</h3>
+      <p style="color:var(--tx2);margin:0 0 14px">Buy it once on Google Play. Updates arrive automatically.</p>
+      <a class="btn pri" href="#" id="play" onclick="return false">Get it on Google Play</a>
+      <p class="small">Link goes live when the app is published.</p>
+      <h3 style="margin-top:26px;font-size:18px">Server program</h3>
+      <p style="color:var(--tx2);margin:0 0 10px">Running a lot of machines? Host your own relay for remote access: one small program, no interface.</p>
+      <a class="btn" href="downloads/fleet-relay-linux-x86_64.tar.gz" download>Download fleet-relay</a>
+    </div>
+  </div>
+</div></section>
+
+<div class="wrap"><footer><div>© Fleet. Your connection is end-to-end encrypted with a key that never leaves your devices.</div><div><a href="#features">Features</a> · <a href="#download">Download</a></div></footer></div>
+</body>
+</html>

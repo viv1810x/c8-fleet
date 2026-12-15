@@ -12,3 +12,4 @@ src-tauri/gen/android/keystore.properties
 fleet-qr/target/
 dist-release/
 .claude/worktrees/
+website/downloads/

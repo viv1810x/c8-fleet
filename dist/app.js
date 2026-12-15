@@ -969,12 +969,12 @@ async function refreshPhones() {
   if (!isDesktop) return;
   try { phones = (await invoke('pairing_info')).phones || []; } catch { phones = []; }
   const pc = $('phonecard');
-  if (!document.body.classList.contains('desktop') || !phones.length) { pc.hidden = true; pc.textContent = ''; return; }
-  const ph = phones.find((p) => p.adb) || phones[0];
+  if (!document.body.classList.contains('desktop')) { pc.hidden = true; pc.textContent = ''; return; }
+  const ph = phones.find((p) => p.adb) || phones[0] || { name: 'Your phone' };
   pc.hidden = false; pc.textContent = '';
   const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button');
   c.innerHTML = '<div class="ico">' + ico('phone') + '</div><div class="t"><div class="n"></div><div class="s"></div></div>';
-  c.querySelector('.n').textContent = ph.name || 'Phone'; c.querySelector('.s').textContent = ph.adb ? 'Mirror and control' : 'Set up screen control';
+  c.querySelector('.n').textContent = ph.name || 'Phone'; c.querySelector('.s').textContent = !phones.length ? 'Connect your phone' : ph.adb ? 'Mirror and control' : 'Set up screen control';
   c.onclick = openPhone; pc.appendChild(c);
 }
 async function openPhone() {

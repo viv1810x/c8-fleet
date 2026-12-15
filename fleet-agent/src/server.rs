@@ -18,8 +18,31 @@ struct Conn {
     run: Mutex<Option<Arc<screen::Run>>>,
 }
 
+/// Loopback-only WebSocket door for the Cloudflare Tunnel (see tunnel.rs). Same handshake, same key.
+async fn serve_ws(key: Key) {
+    let l = match TcpListener::bind(("127.0.0.1", crate::tunnel::WS_PORT)).await {
+        Ok(l) => l,
+        Err(e) => return eprintln!("tunnel listener not started: {e}"),
+    };
+    loop {
+        let Ok((sock, _)) = l.accept().await else { continue };
+        tokio::spawn(async move {
+            match fleet_proto::accept_ws(sock, &key, Duration::from_secs(10)).await {
+                Ok((tx, rx)) => {
+                    eprintln!("paired app connected through the tunnel");
+                    handle(tx, rx).await;
+                    eprintln!("tunnel app disconnected");
+                }
+                Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+            }
+        });
+    }
+}
+
 pub async fn serve(key: Key) -> std::io::Result<()> {
     let l = TcpListener::bind(("0.0.0.0", PORT)).await?;
+    tokio::spawn(serve_ws(key));
+    tokio::spawn(crate::tunnel::supervise());
     eprintln!("fleet-agent {} listening on port {PORT}", env!("CARGO_PKG_VERSION"));
     loop {
         let (sock, peer) = l.accept().await?;

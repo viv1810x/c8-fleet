@@ -112,7 +112,10 @@ pub fn run(args: Vec<String>) {
     if let Some(m) = &mac { link += &format!("&m={}", pct(m)); }
     if agent {
         match key::load_or_create() {
-            Ok(k) => link += &format!("&ap={PORT}&ak={}", key_to_string(&k)),
+            Ok(k) => {
+                link += &format!("&ap={PORT}&ak={}", key_to_string(&k));
+                if let Some(t) = crate::tunnel::host() { link += &format!("&th={}", pct(&t)); }
+            }
             Err(e) => eprintln!("Could not read the agent key: {e}"),
         }
     }

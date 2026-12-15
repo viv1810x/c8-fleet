@@ -57,6 +57,30 @@ Download `fleet-*-android.apk` from the latest release and open it
 (allow installs from this source when Android asks). Updates install over the old version.
 On Android 17 and later, allow "Nearby devices" when asked, so Fleet can reach machines on your network.
 
+## Reach your machines from anywhere (Cloudflare Tunnel)
+
+On your home network Fleet connects directly. To control a machine from outside it, without Tailscale or any VPN,
+use a free Cloudflare Tunnel. Fleet Agent carries its encrypted protocol over a WebSocket through the tunnel, so
+Cloudflare only sees ciphertext, and anyone without the pairing key is turned away at the handshake. You need a
+Cloudflare account and a domain on it. Set it up once per machine:
+
+1. In Cloudflare **Zero Trust → Networks → Tunnels → Create a tunnel** (type *Cloudflared*). Copy the install
+   command it shows (it contains the token).
+2. On the tunnel's **Public hostname** tab add `fleet.yourdomain.com` with service type **HTTP** and URL
+   `localhost:47802`. (Port 47802 is the agent's tunnel door. It only listens on the machine itself.)
+3. On the machine:
+
+   ```
+   fleet-agent tunnel install-cloudflared        # downloads cloudflared, checksum verified (skip if you have it)
+   fleet-agent tunnel set fleet.yourdomain.com   # then paste the install command or token when asked
+   fleet-qr                                      # scan the new code with Fleet
+   ```
+
+Fleet tries the direct connection first (2.5 seconds), then the tunnel, so the same entry works at home and away.
+A machine reached through the tunnel shows "via tunnel" and starts the screen at lower quality.
+Check it with `fleet-agent tunnel status`; remove it with `fleet-agent tunnel off`.
+The phone widgets only check the local network, so remote machines show as offline there.
+
 ## Home-screen widgets (Android)
 
 Long-press the home screen, choose Widgets, then Fleet:
@@ -90,6 +114,7 @@ fleet-agent install-service   install and start it as a systemd user service
 fleet-agent uninstall-service stop and remove it
 fleet-agent qr                show the QR code (same as fleet-qr)
 fleet-agent reset-key         create a new pairing key
+fleet-agent tunnel ...        Cloudflare Tunnel: set <hostname> <token> | status | off | install-cloudflared
 ```
 
 ## Build

@@ -8,5 +8,13 @@ description = "Wire protocol shared by Fleet Agent and the Fleet app: Noise-encr
 tokio = { version = "1", features = ["net", "io-util", "time"] }
 snow = "0.9"
 serde_json = "1"
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"], optional = true }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"], optional = true }
 
 [workspace]
+
+[features]
+# WebSocket transport (used by the agent, behind a Cloudflare Tunnel)
+ws = ["dep:tokio-tungstenite", "dep:futures-util"]
+# wss:// client with built-in root certificates (used by the app)
+tls = ["ws", "tokio-tungstenite/connect", "tokio-tungstenite/rustls-tls-webpki-roots"]

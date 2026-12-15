@@ -1,7 +1,7 @@
 //! The app's side of Fleet Agent: one encrypted connection per machine, request/response calls,
 //! and a stream of screen frames that is forwarded to the web UI.
 use crate::AppState;
-use fleet_proto::{connect, key_from_string, Msg, Sender, PORT};
+use fleet_proto::{connect, connect_ws, key_from_string, Msg, Sender, PORT};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -25,6 +25,7 @@ pub struct Conn {
     next: AtomicU32,
     sink: Mutex<Option<Channel<InvokeResponseBody>>>,
     dead: AtomicBool,
+    tunnel: bool,
 }
 
 #[derive(Default)]
@@ -41,10 +42,21 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
     let dev = st.read().into_iter().find(|d| d.id == id).ok_or("Unknown machine")?;
     let key = key_from_string(&dev.agent_key).ok_or("This machine is not paired with Fleet Agent yet. Scan its QR code (run fleet-qr on it).")?;
     let port = if dev.agent_port == 0 { PORT } else { dev.agent_port };
-    let (tx, mut rx) = connect((dev.host.as_str(), port), &key, Duration::from_secs(6))
-        .await
-        .map_err(|e| format!("AGENT:{}", e))?;
-    let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), sink: Mutex::new(None), dead: AtomicBool::new(false) });
+    // On the home network the direct connection wins. Away from home it fails fast, and the tunnel takes over.
+    let host = dev.agent_host.trim().trim_start_matches("https://").trim_start_matches("wss://").trim_end_matches('/').to_string();
+    let (tx, mut rx, tunnel) = if host.is_empty() {
+        let (t, r) = connect((dev.host.as_str(), port), &key, Duration::from_secs(6)).await.map_err(|e| format!("AGENT:{}", e))?;
+        (t, r, false)
+    } else {
+        match connect((dev.host.as_str(), port), &key, Duration::from_millis(2500)).await {
+            Ok((t, r)) => (t, r, false),
+            Err(lan) => match connect_ws(&format!("wss://{host}"), &key, Duration::from_secs(12)).await {
+                Ok((t, r)) => (t, r, true),
+                Err(e) => return Err(format!("AGENT:{}", if lan.to_string().contains("pairing key") { lan.to_string() } else { format!("Could not reach it through the tunnel ({e})") })),
+            },
+        }
+    };
+    let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), sink: Mutex::new(None), dead: AtomicBool::new(false), tunnel });
     let c2 = c.clone();
     let (app2, id2) = (app.clone(), id.to_string());
     tokio::spawn(async move {
@@ -153,4 +165,23 @@ pub fn save_chunk(name: String, data: String, first: bool) -> Result<String, Str
     let mut f = std::fs::OpenOptions::new().write(true).create(true).append(!first).truncate(first).open(&path).map_err(|e| e.to_string())?;
     f.write_all(&bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().to_string())
+}
+
+/// "lan" or "tunnel" for a live connection, "" if there is none.
+#[tauri::command]
+pub fn agent_route(ag: State<'_, Agents>, id: String) -> String {
+    match ag.conns.lock().unwrap().get(&id) {
+        Some(c) if !c.dead.load(Ordering::Relaxed) => (if c.tunnel { "tunnel" } else { "lan" }).to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Is the machine reachable through its agent (directly or through the tunnel)?
+#[tauri::command]
+pub async fn agent_ping(app: AppHandle, st: State<'_, AppState>, ag: State<'_, Agents>, id: String) -> Result<bool, String> {
+    let c = match conn_for(&app, &st, &ag, &id).await {
+        Ok(c) => c,
+        Err(_) => return Ok(false),
+    };
+    Ok(once(&c, "hello", Value::Null, Duration::from_secs(6)).await.is_ok())
 }

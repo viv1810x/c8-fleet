@@ -3,11 +3,13 @@
 //!   fleet-agent qr               show the pairing QR code (also available as `fleet-qr`)
 //!   fleet-agent install-service  install and start it as a systemd user service
 //!   fleet-agent uninstall-service
+//!   fleet-agent tunnel ...       reach this machine from anywhere through a Cloudflare Tunnel
 //!   fleet-agent reset-key        make a new key (every paired phone must scan again)
 mod qr;
 mod screen;
 mod server;
 mod sys;
+mod tunnel;
 
 pub mod key {
     use fleet_proto::{key_from_string, key_to_string, Key};
@@ -46,6 +48,8 @@ const HELP: &str = "Fleet Agent
   fleet-agent qr [options]      show the QR code that adds this machine to Fleet (same as fleet-qr)
   fleet-agent install-service   install and start it as a systemd user service
   fleet-agent uninstall-service stop and remove it
+  fleet-agent tunnel ...        reach this machine from anywhere (Cloudflare Tunnel):
+                                  tunnel set <hostname> <token> | status | off | install-cloudflared
   fleet-agent reset-key         make a new pairing key (phones must scan again)
   fleet-agent --version";
 
@@ -75,6 +79,7 @@ fn main() {
             }
         }
         Some("qr") => qr::run(rest[1..].to_vec()),
+        Some("tunnel") => tunnel::cli(&rest[1..]),
         Some("reset-key") => {
             key::create().expect("could not write the key");
             println!("New key created. Restart the agent and scan the QR code again on each phone.");

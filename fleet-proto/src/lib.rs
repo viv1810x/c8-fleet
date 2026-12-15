@@ -10,12 +10,15 @@ use serde_json::{json, Value};
 use snow::{Builder, StatelessTransportState};
 use std::{io, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{
-        tcp::{OwnedReadHalf, OwnedWriteHalf},
-        TcpStream,
-    },
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::TcpStream,
 };
+
+#[cfg(feature = "ws")]
+mod wsio;
+
+type BoxW = Box<dyn AsyncWrite + Send + Unpin>;
+type BoxR = Box<dyn AsyncRead + Send + Unpin>;
 
 pub const PORT: u16 = 47801;
 const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
@@ -103,13 +106,13 @@ fn err(e: impl ToString) -> io::Error {
 }
 
 pub struct Sender {
-    w: OwnedWriteHalf,
+    w: BoxW,
     st: Arc<StatelessTransportState>,
     nonce: u64,
 }
 
 pub struct Receiver {
-    r: OwnedReadHalf,
+    r: BoxR,
     st: Arc<StatelessTransportState>,
     nonce: u64,
 }
@@ -133,7 +136,8 @@ impl Sender {
             wire.extend_from_slice(&(len as u16).to_be_bytes());
             wire.extend_from_slice(&out[..len]);
         }
-        self.w.write_all(&wire).await
+        self.w.write_all(&wire).await?;
+        self.w.flush().await
     }
 }
 
@@ -164,13 +168,14 @@ impl Receiver {
     }
 }
 
-async fn write_frame(w: &mut OwnedWriteHalf, b: &[u8]) -> io::Result<()> {
+async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, b: &[u8]) -> io::Result<()> {
     let mut v = (b.len() as u16).to_be_bytes().to_vec();
     v.extend_from_slice(b);
-    w.write_all(&v).await
+    w.write_all(&v).await?;
+    w.flush().await
 }
 
-async fn read_frame(r: &mut OwnedReadHalf) -> io::Result<Vec<u8>> {
+async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Vec<u8>> {
     let mut lb = [0u8; 2];
     r.read_exact(&mut lb).await?;
     let mut b = vec![0u8; u16::from_be_bytes(lb) as usize];
@@ -182,7 +187,15 @@ async fn read_frame(r: &mut OwnedReadHalf) -> io::Result<Vec<u8>> {
 pub async fn connect(addr: (&str, u16), key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)> {
     let stream = tokio::time::timeout(timeout, TcpStream::connect(addr)).await.map_err(|_| err("connection timed out"))??;
     let _ = stream.set_nodelay(true);
-    let (mut r, mut w) = stream.into_split();
+    connect_stream(stream, key, timeout).await
+}
+
+/// Same, over any byte stream (a TCP socket, a WebSocket, ...).
+pub async fn connect_stream<S>(stream: S, key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
+    let (mut r, mut w) = tokio::io::split(stream);
     let params = PATTERN.parse().map_err(err)?;
     let mut hs = Builder::new(params).psk(0, key).build_initiator().map_err(err)?;
     let step = async {
@@ -196,13 +209,20 @@ pub async fn connect(addr: (&str, u16), key: &Key, timeout: Duration) -> io::Res
     };
     tokio::time::timeout(timeout, step).await.map_err(|_| err("handshake timed out"))??;
     let st = Arc::new(hs.into_stateless_transport_mode().map_err(err)?);
-    Ok((Sender { w, st: st.clone(), nonce: 0 }, Receiver { r, st, nonce: 0 }))
+    Ok((Sender { w: Box::new(w), st: st.clone(), nonce: 0 }, Receiver { r: Box::new(r), st, nonce: 0 }))
 }
 
 /// Runs the handshake as the agent (responder). A client with the wrong key never gets past it.
 pub async fn accept(stream: TcpStream, key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)> {
     let _ = stream.set_nodelay(true);
-    let (mut r, mut w) = stream.into_split();
+    accept_stream(stream, key, timeout).await
+}
+
+pub async fn accept_stream<S>(stream: S, key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)>
+where
+    S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
+    let (mut r, mut w) = tokio::io::split(stream);
     let params = PATTERN.parse().map_err(err)?;
     let mut hs = Builder::new(params).psk(0, key).build_responder().map_err(err)?;
     let step = async {
@@ -216,7 +236,23 @@ pub async fn accept(stream: TcpStream, key: &Key, timeout: Duration) -> io::Resu
     };
     tokio::time::timeout(timeout, step).await.map_err(|_| err("handshake timed out"))??;
     let st = Arc::new(hs.into_stateless_transport_mode().map_err(err)?);
-    Ok((Sender { w, st: st.clone(), nonce: 0 }, Receiver { r, st, nonce: 0 }))
+    Ok((Sender { w: Box::new(w), st: st.clone(), nonce: 0 }, Receiver { r: Box::new(r), st, nonce: 0 }))
+}
+
+/// Agent side of a tunnel: accepts a WebSocket upgrade on a (loopback) socket, then runs the same handshake.
+/// A Cloudflare Tunnel forwards the app's `wss://` connection here.
+#[cfg(feature = "ws")]
+pub async fn accept_ws(stream: TcpStream, key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)> {
+    let _ = stream.set_nodelay(true);
+    let ws = tokio::time::timeout(timeout, tokio_tungstenite::accept_async(stream)).await.map_err(|_| err("websocket upgrade timed out"))?.map_err(err)?;
+    accept_stream(wsio::WsIo::new(ws), key, timeout).await
+}
+
+/// App side of a tunnel: `url` is like `wss://fleet.example.com`.
+#[cfg(feature = "tls")]
+pub async fn connect_ws(url: &str, key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)> {
+    let (ws, _) = tokio::time::timeout(timeout, tokio_tungstenite::connect_async(url)).await.map_err(|_| err("connection timed out"))?.map_err(err)?;
+    connect_stream(wsio::WsIo::new(ws), key, timeout).await
 }
 
 /// Keys travel in links as URL-safe base64 without padding.

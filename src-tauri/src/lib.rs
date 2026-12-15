@@ -38,6 +38,7 @@ struct Device {
     status_port: u16,
     agent_port: u16,
     agent_key: String,
+    agent_host: String,
 }
 
 struct AppState {
@@ -340,7 +341,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::save_chunk, check_port, wake, open_url,
+            list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::save_chunk, agent::agent_route, agent::agent_ping, check_port, wake, open_url,
             ssh_open, ssh_input, ssh_resize, ssh_close,
             link::is_desktop, link::pairing_info, link::new_code, link::forget_phone, link::send_to_phone,
             link::set_phone_adb, link::adb_setup, link::adb_connect, link::mirror,

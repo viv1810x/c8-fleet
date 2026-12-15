@@ -8,9 +8,10 @@
 <script src="addon-fit.js"></script>
 </head><body>
 <div id="list" class="screen">
-  <header><h1>Fleet</h1><div class="hb"><button id="linkbtn" class="icon alt">⇄</button><button id="add" class="icon">+</button></div></header>
+  <header><h1>Fleet</h1><div class="hb"><button id="help" class="icon alt" aria-label="Help">?</button><button id="linkbtn" class="icon alt" aria-label="Pair">⇄</button><button id="add" class="icon" aria-label="Add machine">+</button></div></header>
+  <div id="tabs"><button data-g="pc">Personal computers <span class="n"></span></button><button data-g="server">Servers <span class="n"></span></button></div>
   <div id="cards"></div>
-  <p id="empty" class="dim" hidden>No machines yet. Tap + to add one.</p>
+  <p id="empty" class="dim" hidden></p>
 </div>
 
 <div id="edit" class="screen" hidden>
@@ -18,7 +19,8 @@
   <form id="form" autocomplete="off">
     <label>Name<input name="name" placeholder="Plex server"></label>
     <label>Address<input name="host" placeholder="192.168.1.10 or hostname" autocapitalize="none" autocorrect="off"></label>
-    <label>Type<select name="kind"><option>Linux</option><option>Server</option><option>Windows</option><option>Mac</option><option>Other</option></select></label>
+    <label>Goes in the tab<select name="group"><option value="pc">Personal computers</option><option value="server">Servers</option></select></label>
+    <label>System<select name="kind"><option>Linux</option><option>Windows</option><option>Mac</option><option>Other</option></select></label>
     <h3>SSH terminal</h3>
     <label class="row"><input type="checkbox" name="ssh"> Enable SSH</label>
     <div id="ssh-fields">
@@ -54,6 +56,13 @@
   <header><button id="l-back" class="link">‹ Back</button><h2 id="l-title">Link</h2><span></span></header>
   <div id="l-body"></div>
 </div>
+
+<div id="intro" class="screen" hidden>
+  <div id="slides"></div>
+  <div id="intro-nav"><button id="i-skip" class="link">Skip</button><div id="dots"></div><button id="i-next" class="link bold">Next</button></div>
+</div>
+
+<div id="scanbar" hidden><span>Point the camera at the QR code</span><button id="scancancel">Cancel</button></div>
 
 <div id="sheet" hidden><div class="panel" id="panel"></div></div>
 <div id="toast" hidden></div>

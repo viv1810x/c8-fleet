@@ -8,3 +8,7 @@ src-tauri/gen/android/keystore.properties
 *.keystore
 *.apk
 *.AppImage
+
+fleet-qr/target/
+dist-release/
+.claude/worktrees/

@@ -25,6 +25,7 @@ struct Device {
     name: String,
     host: String,
     kind: String,
+    group: String,
     ssh: bool,
     ssh_port: u16,
     user: String,

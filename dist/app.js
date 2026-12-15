@@ -3,6 +3,9 @@ const invoke = (c, a) => T.core.invoke(c, a);
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
 let devices = [], status = {}, editing = null, pollTimer = null;
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
+let tab = store.get('fleetTab') === 'server' ? 'server' : 'pc';
 
 function toast(msg, ms = 3500) {
   const t = $('toast'); t.textContent = msg; t.hidden = false;
@@ -16,15 +19,21 @@ async function load() {
   refreshStatus();
 }
 function render() {
-  $('empty').hidden = devices.length > 0;
+  const mine = devices.filter((d) => groupOf(d) === tab);
+  for (const b of document.querySelectorAll('#tabs button')) {
+    b.classList.toggle('on', b.dataset.g === tab);
+    b.querySelector('.n').textContent = '(' + devices.filter((d) => groupOf(d) === b.dataset.g).length + ')';
+  }
+  const em = $('empty'); em.hidden = mine.length > 0;
+  em.textContent = tab === 'pc' ? 'No personal computers yet. Tap + to add one, or scan its QR code.' : 'No servers yet. Tap + to add one, or scan its QR code.';
   const box = $('cards'); box.textContent = '';
-  for (const d of devices) {
+  for (const d of mine) {
     const c = document.createElement('div'); c.className = 'card';
     const st = status[d.id];
     c.innerHTML = '<span class="dot ' + (st === true ? 'on' : st === false ? 'off' : '') + '"></span>' +
       '<div class="t"><div class="n"></div><div class="s"></div></div><div class="tags"></div>';
     c.querySelector('.n').textContent = d.name || d.host;
-    c.querySelector('.s').textContent = d.host + ' · ' + (d.kind || 'Linux');
+    c.querySelector('.s').textContent = d.host + ' · ' + (d.kind === 'Server' ? 'Linux' : d.kind || 'Linux');
     const tags = c.querySelector('.tags');
     if (d.ssh) tags.insertAdjacentHTML('beforeend', '<span class="tag">SSH</span>');
     if (d.ctrlUrl) tags.insertAdjacentHTML('beforeend', '<span class="tag">CTRL</span>');
@@ -77,14 +86,22 @@ async function openCtrl(d) {
   try { await invoke('open_url', { url: d.ctrlUrl.trim() }); }
   catch (e) { toast('Could not open it. For vnc:// or rdp:// links, install a VNC or RDP app. ' + e, 6000); }
 }
-$('add').onclick = () => edit(null);
+for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { tab = b.dataset.g; store.set('fleetTab', tab); render(); };
+$('add').onclick = () => {
+  const items = [];
+  if (T.barcodeScanner) items.push(['Scan a QR code', scanAny]);
+  items.push(['Paste a link (fleet://add…)', () => ask('Paste the link', [['fleet://add?…']], 'Add', ([v]) => handleScan(v))]);
+  items.push(['Enter by hand', () => edit(null)]);
+  sheet(tab === 'pc' ? 'Add a personal computer' : 'Add a server', items);
+};
+$('help').onclick = () => intro(false);
 
 // ---------- edit ----------
 const f = () => $('form').elements;
 function edit(d) {
   editing = d; const e = f();
-  const v = d || { kind: 'Linux', ssh: true, sshPort: 22 };
-  e.name.value = v.name || ''; e.host.value = v.host || ''; e.kind.value = v.kind || 'Linux';
+  const v = d || { kind: 'Linux', ssh: true, sshPort: 22, group: tab };
+  e.name.value = v.name || ''; e.host.value = v.host || ''; e.kind.value = v.kind === 'Server' ? 'Linux' : (v.kind || 'Linux'); e.group.value = groupOf(v);
   e.ssh.checked = !!v.ssh; e.sshPort.value = v.sshPort || 22; e.user.value = v.user || '';
   e.pass.value = v.pass || ''; e.key.value = v.key || ''; e.ctrlUrl.value = v.ctrlUrl || '';
   e.mac.value = v.mac || ''; e.statusPort.value = v.statusPort || '';
@@ -98,12 +115,13 @@ $('e-save').onclick = async () => {
   const e = f();
   if (!e.host.value.trim()) return toast('Enter an address');
   const dev = {
-    id: editing ? editing.id : '', name: e.name.value.trim(), host: e.host.value.trim(), kind: e.kind.value,
+    id: editing ? editing.id : '', name: e.name.value.trim(), host: e.host.value.trim(), kind: e.kind.value, group: e.group.value,
     ssh: e.ssh.checked, sshPort: parseInt(e.sshPort.value) || 22, user: e.user.value.trim(), pass: e.pass.value,
     key: e.key.value, hostKey: '', ctrlUrl: e.ctrlUrl.value.trim(), mac: e.mac.value.trim(),
     statusPort: parseInt(e.statusPort.value) || 0,
   };
   try { await invoke('save_device', { device: dev }); } catch (x) { return toast(String(x)); }
+  tab = dev.group; store.set('fleetTab', tab);
   show('list'); load();
 };
 $('e-delete').onclick = () => sheet('Delete ' + (editing.name || editing.host) + '?', [['Delete', async () => {
@@ -241,7 +259,7 @@ async function renderPhoneLink() {
     btn(b, 'Unpair', async () => { await invoke('unpair_desktop'); startInbox(); renderLink(); });
   } else {
     const b = box('<b>Pair with a computer</b><p>Open Fleet on the computer, tap ⇄, and scan the QR code. You only pair once.</p>');
-    btn(b, 'Scan QR code', scanQr, 'pri');
+    btn(b, 'Scan QR code', scanAny, 'pri');
     b.insertAdjacentHTML('beforeend', '<p style="margin-top:14px">Or enter it by hand:</p>');
     const h = document.createElement('input'); h.placeholder = 'Computer address, e.g. 192.168.1.157'; h.autocapitalize = 'none'; b.appendChild(h);
     const c = document.createElement('input'); c.placeholder = '6-digit code'; c.inputMode = 'numeric'; b.appendChild(c);
@@ -253,18 +271,48 @@ async function doPair(hosts, code) {
   try { const name = await invoke('pair_with', { hosts, port: null, code }); toast('Paired with ' + name); startInbox(); renderLink(); }
   catch (e) { toast(String(e), 6000); }
 }
-async function scanQr() {
+let scanning = false;
+async function scanAny() {
   const bs = T.barcodeScanner;
   if (!bs) return toast('QR scanning is not available here');
   try {
     let p = await bs.checkPermissions(); if (p !== 'granted') p = await bs.requestPermissions();
     if (p !== 'granted') return toast('Camera permission is needed to scan');
-    document.body.classList.add('scanning'); $('l-body').hidden = true; toast('Point the camera at the QR code on the computer', 60000);
+    scanning = true; document.body.classList.add('scanning'); $('scanbar').hidden = false;
     const r = await bs.scan({ windowed: true, formats: ['QR_CODE'] });
-    const u = new URL(r.content.replace('fleet://', 'http://'));
-    await doPair((u.searchParams.get('h') || '').split(',').filter(Boolean), u.searchParams.get('c') || '');
-  } catch (e) { toast('Scan cancelled or failed: ' + e); }
-  finally { document.body.classList.remove('scanning'); $('l-body').hidden = false; $('toast').hidden = true; }
+    stopScan();
+    await handleScan(r.content);
+  } catch (e) { stopScan(); if (!/cancel/i.test(String(e))) toast('Scan failed: ' + e); }
+}
+function stopScan() { scanning = false; document.body.classList.remove('scanning'); $('scanbar').hidden = true; }
+$('scancancel').onclick = async () => { try { await T.barcodeScanner.cancel(); } catch {} stopScan(); };
+const scanQr = scanAny;
+async function handleScan(text) {
+  text = (text || '').trim();
+  if (text.startsWith('fleet://pair')) {
+    const u = new URL(text.replace('fleet://', 'http://'));
+    return doPair((u.searchParams.get('h') || '').split(',').filter(Boolean), u.searchParams.get('c') || '');
+  }
+  if (text.startsWith('fleet://add')) {
+    const q = new URL(text.replace('fleet://', 'http://')).searchParams;
+    const kind = q.get('k') || 'Linux';
+    const nd = {
+      id: '', name: q.get('n') || '', host: q.get('h') || '', kind, group: q.get('g') === 'server' ? 'server' : 'pc',
+      ssh: q.get('s') !== '0', sshPort: parseInt(q.get('p')) || 22, user: q.get('u') || '', pass: '', key: '', hostKey: '',
+      ctrlUrl: q.get('c') || '', mac: q.get('m') || '', statusPort: 0,
+    };
+    if (!nd.host) return toast('That QR code has no address');
+    const old = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort);
+    if (old) { toast('Already added. Opening it.'); return edit(old); }
+    tab = nd.group; store.set('fleetTab', tab); render();
+    edit(null); const e = f();
+    e.name.value = nd.name; e.host.value = nd.host; e.kind.value = nd.kind === 'Server' ? 'Linux' : nd.kind; e.group.value = nd.group;
+    e.ssh.checked = nd.ssh; e.sshPort.value = nd.sshPort; e.user.value = nd.user; e.ctrlUrl.value = nd.ctrlUrl; e.mac.value = nd.mac; sshVis();
+    $('e-title').textContent = 'Added from QR';
+    toast('Details filled in. Add the password (or a key) and tap Save.', 6000);
+    return;
+  }
+  toast('That is not a Fleet QR code');
 }
 function notifBox() {
   const N = window.FleetNative; if (!N) return;
@@ -290,3 +338,29 @@ $('l-back').onclick = () => { clearInterval(linkTimer); show('list'); };
 (async () => { isDesktop = await invoke('is_desktop'); if (!isDesktop) startInbox(); })();
 
 show('list'); load();
+
+
+// ---------- intro ----------
+function intro(first) {
+  const mobile = !!T.barcodeScanner;
+  const slides = [
+    ['🛰️', 'Welcome to Fleet', '<p>One app for all your computers and servers.</p><p>See which are online, open a terminal, wake a sleeping PC, or jump into remote desktop, from your phone or your computer.</p>'],
+    ['📷', 'Add a machine with a QR code', '<div class="step"><b>1</b><span>On the machine, open a terminal and run:</span></div><code>fleet-qr</code><div class="step"><b>2</b><span>' + (mobile ? 'Here, tap + then Scan a QR code and point the camera at the terminal.' : 'On your phone, open Fleet, tap + and scan the code it shows.') + '</span></div><div class="step"><b>3</b><span>Check the details, enter the password once, tap Save.</span></div><p class="dim" style="font-size:14px">The QR code never contains passwords. Don’t have <i>fleet-qr</i> yet? See the last page.</p>'],
+    ['🗂️', 'Two tabs', '<p><b>Personal computers</b> are your desktops and laptops.</p><p><b>Servers</b> are the machines that run all the time.</p><p>fleet-qr picks the right tab for you, and you can change it on any machine under Edit.</p>'],
+    ['⇄', 'Connect phone and computer', '<p>Install Fleet on your computer too, then tap ⇄ on both to pair once with a QR code.</p><p>After that the phone can show its notifications on the computer, receive text from it, and be mirrored and controlled from the computer’s screen.</p>'],
+    ['💻', 'Install on Linux', '<p>Personal computer (app + fleet-qr):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash</code><p>Server (just fleet-qr, no screen needed):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server</code><p class="dim" style="font-size:14px">Needs the GitHub CLI logged in, because the repo is private. Tap a command to select it.</p>'],
+  ];
+  let i = 0;
+  const draw = () => {
+    const [ic, h, body] = slides[i];
+    $('slides').innerHTML = '<div class="big">' + ic + '</div><h2>' + h + '</h2>' + body;
+    $('dots').innerHTML = slides.map((_, k) => '<i class="' + (k === i ? 'on' : '') + '"></i>').join('');
+    $('i-next').textContent = i === slides.length - 1 ? (first ? 'Get started' : 'Done') : 'Next';
+    $('i-skip').style.visibility = i === slides.length - 1 ? 'hidden' : 'visible';
+  };
+  const done = () => { store.set('fleetIntro', '2'); show('list'); };
+  $('i-next').onclick = () => { if (i < slides.length - 1) { i++; draw(); } else done(); };
+  $('i-skip').onclick = done;
+  draw(); show('intro');
+}
+if (store.get('fleetIntro') !== '2') intro(true);

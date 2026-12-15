@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Fleet
+Comment=Reach your computers and servers
+Exec=@BIN@
+Icon=fleet
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupWMClass=fleet

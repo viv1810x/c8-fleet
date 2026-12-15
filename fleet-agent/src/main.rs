@@ -99,7 +99,7 @@ fn main() {
             );
             std::fs::write(&p, unit).expect("cannot write the service file");
             let _ = key::load_or_create();
-            let ok = systemctl(&["daemon-reload"]) && systemctl(&["enable", "--now", "fleet-agent"]);
+            let ok = systemctl(&["daemon-reload"]) && systemctl(&["enable", "--now", "fleet-agent"]) && systemctl(&["restart", "fleet-agent"]); // restart, so an update runs the new program
             // lets the agent run without anyone logged in (servers); harmless to fail
             let _ = std::process::Command::new("loginctl").arg("enable-linger").status();
             if ok {

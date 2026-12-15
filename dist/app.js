@@ -736,7 +736,7 @@ function norm(e) {
   const r = vw.canvas.getBoundingClientRect(), p = vw.rect || { x: 0, y: 0, w: r.width, h: r.height };
   return { x: Math.min(1, Math.max(0, (e.clientX - r.left - p.x) / p.w)), y: Math.min(1, Math.max(0, (e.clientY - r.top - p.y) / p.h)) };
 }
-function setMod(m, on) { vw.mods[m] = on; const b = $('v-keys').querySelector('[data-m="' + m + '"]'); if (b) b.classList.toggle('on', on); }
+function setMod(m, on) { vw.mods[m] = on; for (const b of $('viewer').querySelectorAll('[data-m="' + m + '"]')) b.classList.toggle('on', on); if (m === 'shift' && vw.refreshKeys) vw.refreshKeys(); }
 function pressKey(sym) {
   const mods = Object.keys(vw.mods).filter((k) => vw.mods[k]);
   for (const m of mods) Asend('in.key', { sym: MODSYM[m], down: true });
@@ -1066,8 +1066,38 @@ $('p-link').onclick = () => $('linkbtn').click();
   hold($('vb-l'), 272); hold($('vb-r'), 273);
   const kb = $('vb-k'), t = $('v-text'), v = $('viewer');
   kb.addEventListener('mousedown', (e) => e.preventDefault());
-  kb.onclick = () => { if (document.activeElement === t) t.blur(); else t.focus(); };
+  kb.onclick = () => { if (document.activeElement === t) t.blur(); v.classList.toggle('fk'); };
   t.addEventListener('focus', () => v.classList.add('kbd'));
   t.addEventListener('blur', () => v.classList.remove('kbd'));
   window.addEventListener('orientationchange', () => setTimeout(() => { if (!v.hidden) vdraw(); }, 150));
+})();
+
+// ---------- Fleet's own keyboard (phone) ----------
+(function fleetKeys() {
+  const box = $('v-kb'), v = $('viewer'), chars = [];
+  const mk = (parent, label, o) => {
+    const b = document.createElement('button'); b.className = 'fk-k' + (o.cls ? ' ' + o.cls : ''); b.textContent = label; if (o.m) b.dataset.m = o.m; if (o.flex) b.style.flex = o.flex; if (o.ch) { b.dataset.ch = o.ch; chars.push(b); }
+    const fire = () => { if (o.m) setMod(o.m, !vw.mods[o.m]); else if (o.fn) o.fn(); else pressKey(o.sym); if (navigator.vibrate) navigator.vibrate(5); };
+    let tm, iv;
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.onpointerdown = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('down'); fire(); if (o.rep) tm = setTimeout(() => { iv = setInterval(fire, 55); }, 380); };
+    const end = () => { b.classList.remove('down'); clearTimeout(tm); clearInterval(iv); };
+    b.onpointerup = end; b.onpointercancel = end; b.oncontextmenu = (e) => e.preventDefault();
+    parent.appendChild(b); return b;
+  };
+  const row = (cls) => { const r = document.createElement('div'); r.className = 'fk-r ' + (cls || ''); box.appendChild(r); return r; };
+  const r0 = row('scroll');
+  mk(r0, 'Esc', { sym: SYM.esc, cls: 'fn' }); mk(r0, 'Tab', { sym: SYM.tab, cls: 'fn' });
+  for (const [l, k] of [['←', 'left'], ['↑', 'up'], ['↓', 'down'], ['→', 'right']]) mk(r0, l, { sym: SYM[k], rep: true, cls: 'fn' });
+  for (let i = 1; i <= 12; i++) mk(r0, 'F' + i, { sym: 0xffbd + i, cls: 'fn' });
+  for (const [l, s] of [['Home', 0xff50], ['End', 0xff57], ['PgUp', 0xff55], ['PgDn', 0xff56], ['Ins', 0xff63], ['Del', 0xffff], ['PrtSc', 0xff61]]) mk(r0, l, { sym: s, cls: 'fn' });
+  const letters = (s) => { const r = row(); for (const c of s) mk(r, c, { sym: c.charCodeAt(0), ch: c }); return r; };
+  letters('1234567890-=');
+  letters('qwertyuiop[]');
+  letters("asdfghjkl;'");
+  const r4 = row(); mk(r4, '⇧', { m: 'shift', flex: '1.5' }); for (const c of 'zxcvbnm,./') mk(r4, c, { sym: c.charCodeAt(0), ch: c }); mk(r4, '⌫', { sym: SYM.bksp, flex: '1.5', rep: true });
+  const r5 = row(); mk(r5, 'Ctrl', { m: 'ctrl', flex: '1.3' }); mk(r5, 'Alt', { m: 'alt', flex: '1.1' }); mk(r5, 'Super', { m: 'super', flex: '1.4' });
+  mk(r5, 'space', { sym: 0x20, flex: '4', rep: true }); mk(r5, '↵', { sym: SYM.enter, flex: '1.3' });
+  mk(r5, 'Aa', { fn: () => { v.classList.remove('fk'); $('v-text').focus(); }, flex: '1.1', cls: 'fn' }); mk(r5, '⌄', { fn: () => v.classList.remove('fk'), flex: '1.1', cls: 'fn' });
+  vw.refreshKeys = () => { const up = !!vw.mods.shift; for (const b of chars) b.textContent = up ? b.dataset.ch.toUpperCase() : b.dataset.ch; };
 })();

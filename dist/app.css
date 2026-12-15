@@ -372,3 +372,18 @@ body:not(.desktop) #v-panel{display:flex;flex:1;min-height:0;gap:10px;padding:10
 #viewer.ov #v-panel{display:none!important}
 #viewer.ov #v-keys{display:none!important}
 header.bar .tb{white-space:nowrap}
+
+/* Fleet's own on-screen keyboard: sends keys straight to the computer, so Ctrl, Alt, Esc, arrows and F-keys all work */
+#v-kb{display:none}
+#viewer.fk #v-kb{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0}
+#viewer.fk #v-pad,#viewer.fk #v-side{display:none}
+.fk-r{display:flex;gap:5px;flex:1;min-height:0}
+.fk-r.scroll{overflow-x:auto;scrollbar-width:none;flex:none;height:40px}
+.fk-r.scroll::-webkit-scrollbar{display:none}
+.fk-k{flex:1;min-width:0;border-radius:9px;background:var(--s2);border:1px solid var(--line);color:var(--tx);font-size:16px;font-weight:600;touch-action:none;user-select:none;-webkit-user-select:none;padding:0}
+.fk-r.scroll .fk-k{flex:none;min-width:52px;font-size:14px}
+.fk-k.on{background:var(--acc);color:#fff}.fk-k.down{background:var(--s3)}.fk-k.fn{font-size:13px;color:var(--acc2)}
+#viewer.fk .vb.kb{background:var(--acc);color:#fff}
+@media (orientation:landscape){
+  body:not(.desktop) #viewer.fk #v-panel{position:absolute;left:0;right:0;bottom:0;width:auto;height:62%;background:#000e;padding:8px 10px calc(8px + env(safe-area-inset-bottom));z-index:6}
+}

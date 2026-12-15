@@ -1,12 +1,17 @@
 const T = window.__TAURI__;
 const invoke = (c, a) => T.core.invoke(c, a);
 const $ = (id) => document.getElementById(id);
-const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
+const show = (id) => {
+  const dt = document.body.classList.contains('desktop');
+  for (const s of document.querySelectorAll('.screen')) s.hidden = dt && s.id === 'list' ? false : s.id !== id;
+  if (dt) $('welcome').hidden = id !== 'list';
+};
 let devices = [], status = {}, editing = null;
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
 let tab = store.get('fleetTab') === 'server' ? 'server' : 'pc';
 const isMobile = () => !!T.barcodeScanner;
+if (!isMobile()) document.body.classList.add('desktop');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // ---------- icons ----------
@@ -88,6 +93,10 @@ function render() {
       '<div class="t"><div class="n"></div><div class="s"></div></div>' +
       (st === false && d.mac ? '<button class="wake">Wake</button>' : '<div class="st ' + (st === true ? 'on' : st === false ? 'off' : '') + '"><i></i>' + (st === true ? 'Online' : st === false ? 'Offline' : '…') + '</div>') +
       '<button class="more" aria-label="More">' + ico('more') + '</button>';
+    if (document.body.classList.contains('desktop')) {
+      c.oncontextmenu = (e) => { e.preventDefault(); manage(d); };
+      if (cur && cur.id === d.id && $('welcome').hidden) c.classList.add('sel');
+    }
     if (tintOf(d)) { c.classList.add('tinted'); c.style.setProperty('--tint', tintOf(d)); }
     c.querySelector('.n').textContent = d.name || d.host;
     c.querySelector('.s').textContent = d.host + ' · ' + sys;
@@ -471,6 +480,7 @@ const msgIn = (box, t) => { box.innerHTML = '<div class="empty-s"></div>'; box.f
 
 function openMachine(d) {
   cur = d; show('machine'); clearInterval(mTimer);
+  if (document.body.classList.contains('desktop')) render();
   $('m-title').textContent = d.name || d.host;
   const body = $('m-body'); body.textContent = ''; body.scrollTop = 0;
   const st = status[d.id];
@@ -493,8 +503,8 @@ function openMachine(d) {
 }
 let statsBox = null, mediaBox = null;
 function buildControls() {
-  statsBox = card('This machine').body; loadStats();
-  powerCard(); soundCard(); mediaCard(); brightnessCard(); awakeCard(); procsCard(); filesCard();
+  const sc = card('This machine'); sc.el.classList.add('wide'); statsBox = sc.body; loadStats();
+  powerCard(); soundCard(); mediaCard(); brightnessCard(); awakeCard(); procsCard(); filesCard(); $('m-body').lastElementChild.classList.add('wide');
 }
 async function loadStats() {
   const box = statsBox; if (!box) return;
@@ -812,3 +822,21 @@ function openSettings() {
 $('setbtn').innerHTML = ico('gear');
 $('setbtn').onclick = openSettings;
 $('s-back').onclick = () => show('list');
+
+// ---------- desktop extras ----------
+if (document.body.classList.contains('desktop')) {
+  $('welcome').hidden = false;
+  document.querySelector('.w-ico').innerHTML = ico('layers');
+  $('w-add').onclick = () => edit(null);
+  $('w-link').onclick = () => $('linkbtn').click();
+  document.addEventListener('keydown', (e) => {
+    const inField = /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+    if ((e.ctrlKey || e.metaKey) && e.key === 'n') { e.preventDefault(); edit(null); }
+    else if ((e.ctrlKey || e.metaKey) && e.key === ',') { e.preventDefault(); openSettings(); }
+    else if (e.key === 'Escape' && !inField) {
+      if (!$('sheet').hidden) $('sheet').hidden = true;
+      else if (!$('settings').hidden || !$('edit').hidden || !$('link').hidden) show('list');
+      else if (!$('machine').hidden) { clearInterval(mTimer); show('list'); render(); }
+    }
+  });
+}

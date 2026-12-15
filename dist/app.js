@@ -11,6 +11,8 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
 let tab = store.get('fleetTab') === 'server' ? 'server' : 'pc';
 const isMobile = () => !!T.barcodeScanner;
+const FLEET_DOWNLOAD = ((window.FLEET_CONFIG || {}).downloadUrl || '').trim();
+async function openDownload() { try { await invoke('open_url', { url: FLEET_DOWNLOAD }); } catch (e) { toast('Could not open the page. Visit ' + FLEET_DOWNLOAD, 8000); } }
 if (!isMobile()) document.body.classList.add('desktop');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -764,7 +766,7 @@ function intro(first) {
     ['scan', 'Add a machine with a QR code', '<div class="step"><em>1</em><span>On the machine, open a terminal and run:</span></div><code>fleet-qr</code><div class="step"><em>2</em><span>' + (mobile ? 'Here, tap Add, then Scan a QR code, and point the camera at the terminal.' : 'On your phone, open Fleet and tap Add, then scan the code.') + '</span></div><div class="step"><em>3</em><span>Check the details and tap Save. Fleet asks for the password when you first connect.</span></div>'],
     ['monitor', 'Computers and servers', '<p><b>Computers</b> are your desktops and laptops. <b>Servers</b> are the machines that stay on all the time.</p><p>fleet-qr puts each one in the right tab, and you can move it any time under Edit.</p>'],
     ['phone', 'Connect phone and computer', '<p>Install Fleet on your computer too, then tap the link icon on both to pair once.</p><p>After that your phone’s notifications can show on the computer, you can send text to the phone, and mirror and control its screen.</p>'],
-    ['download', 'Install on Linux', '<p>On a computer:</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash</code><p>On a server (no desktop libraries):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server</code><p class="small">Needs the GitHub CLI signed in, because the repo is private. Tap a command to select it.</p>'],
+    ['download', 'Install on your computer', (mobile && FLEET_DOWNLOAD ? '<p>Get the computer version here:</p><code>' + esc(FLEET_DOWNLOAD) + '</code>' : '') + '<p>On Linux, from a terminal:</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash</code><p>On a server (no desktop libraries):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server</code><p class="small">Needs the GitHub CLI signed in, because the repo is private. Tap a command to select it.</p>'],
   ];
   let i = 0;
   const draw = () => {
@@ -821,6 +823,7 @@ function openSettings() {
   b.insertAdjacentHTML('beforeend', '<div class="prev"><div class="ico">' + ico('monitor') + '</div><div><b>Preview</b><span>Changes apply right away</span></div></div>');
   const ab = sec('More');
   const link = (t, small, fn) => { const x = document.createElement('button'); x.className = 'set-link'; x.innerHTML = '<span></span><small></small>'; x.firstChild.textContent = t; x.lastChild.textContent = small || ''; x.onclick = fn; ab.appendChild(x); };
+  if (isMobile() && FLEET_DOWNLOAD) link('Get Fleet for your computer', 'Open the download page', openDownload);
   link('Show the introduction again', '', () => intro(false));
   link('Reset looks to default', '', () => { LOOK.theme = 'dark'; LOOK.accent = 'Blue'; LOOK.shape = 'soft'; LOOK.density = 'comfortable'; LOOK.glass = 'off'; for (const k of ['lookTheme', 'lookAccent', 'lookShape', 'lookDensity', 'lookGlass']) store.set(k, ''); applyLook(); openSettings(); render(); });
   link('Machine colours', 'Tap ⋯ on a machine', () => toast('Open a machine’s ⋯ menu and choose Colour.', 4000, ''));

@@ -2,7 +2,7 @@
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <link rel="stylesheet" href="xterm.css">
 <link rel="stylesheet" href="app.css">
 <script src="xterm.js"></script>
@@ -13,6 +13,7 @@
   <header class="top">
     <h1>Fleet</h1>
     <div class="hb">
+      <button id="setbtn" class="ib" aria-label="Settings"></button>
       <button id="help" class="ib" aria-label="Help"></button>
       <button id="linkbtn" class="ib" aria-label="Phone and computer"></button>
     </div>
@@ -90,6 +91,11 @@
     <button data-c="c">^C</button><button data-c="d">^D</button><button data-c="z">^Z</button>
     <button id="kbd">Keyboard</button>
   </div>
+</div>
+
+<div id="settings" class="screen" hidden>
+  <header class="bar"><button id="s-back" class="tb">‹ Back</button><h2>Settings</h2><span></span></header>
+  <div id="set-body"></div>
 </div>
 
 <div id="machine" class="screen" hidden>

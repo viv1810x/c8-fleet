@@ -34,6 +34,7 @@ const P = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
   file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
 };
 const ico = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[n] || '') + '</svg>';
 $('help').innerHTML = ico('help'); $('linkbtn').innerHTML = ico('link'); $('add').insertAdjacentHTML('afterbegin', ico('plus'));
@@ -87,6 +88,7 @@ function render() {
       '<div class="t"><div class="n"></div><div class="s"></div></div>' +
       (st === false && d.mac ? '<button class="wake">Wake</button>' : '<div class="st ' + (st === true ? 'on' : st === false ? 'off' : '') + '"><i></i>' + (st === true ? 'Online' : st === false ? 'Offline' : '…') + '</div>') +
       '<button class="more" aria-label="More">' + ico('more') + '</button>';
+    if (tintOf(d)) { c.classList.add('tinted'); c.style.setProperty('--tint', tintOf(d)); }
     c.querySelector('.n').textContent = d.name || d.host;
     c.querySelector('.s').textContent = d.host + ' · ' + sys;
     const w = c.querySelector('.wake');
@@ -126,6 +128,7 @@ function manage(d) {
   const items = [['Open', () => openMachine(d), '', 'monitor']];
   if (d.ssh) items.push(['Open terminal', () => startTerm(d), '', 'terminal']);
   if (d.mac) items.push(['Wake up', () => wake(d), '', 'power']);
+  items.push(['Colour', () => chooseTint(d), '', 'edit']);
   items.push(['Edit details', () => edit(d), '', 'edit']);
   sheet(d.name || d.host, items, d.host);
 }
@@ -765,3 +768,47 @@ function intro(first) {
   show('list'); await load();
   if (store.get('fleetIntro') !== '2') intro(true);
 })();
+
+// ---------- looks: theme, accent, shape, density, machine colours ----------
+const ACCENTS = { Blue: ['#5b8cff', '#7aa2ff'], Violet: ['#8b6cff', '#a18cff'], Teal: ['#14b8a6', '#2dd4bf'], Green: ['#22a06b', '#34d399'], Orange: ['#f08a24', '#fb9f4a'], Pink: ['#e0559a', '#f272b2'], Red: ['#e5484d', '#f2686c'] };
+const LOOK = { theme: store.get('lookTheme') || 'dark', accent: store.get('lookAccent') || 'Blue', shape: store.get('lookShape') || 'soft', density: store.get('lookDensity') || 'comfortable', glass: store.get('lookGlass') || 'off' };
+const dark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function applyLook() {
+  const r = document.documentElement, t = LOOK.theme === 'auto' ? (dark && !dark.matches ? 'light' : 'dark') : LOOK.theme;
+  r.dataset.theme = t; r.dataset.shape = LOOK.shape; r.dataset.density = LOOK.density; r.dataset.glass = LOOK.glass;
+  const a = ACCENTS[LOOK.accent] || ACCENTS.Blue;
+  r.style.setProperty('--acc', a[0]); r.style.setProperty('--acc2', t === 'light' ? a[0] : a[1]);
+}
+if (dark && dark.addEventListener) dark.addEventListener('change', () => { if (LOOK.theme === 'auto') applyLook(); });
+applyLook();
+const TINTS = { None: '', Blue: '#5b8cff', Violet: '#8b6cff', Teal: '#14b8a6', Green: '#22a06b', Orange: '#f08a24', Pink: '#e0559a', Red: '#e5484d' };
+const tintOf = (d) => store.get('tint:' + d.id) || '';
+function chooseTint(d) {
+  sheet('Colour for ' + (d.name || d.host), Object.keys(TINTS).map((n) => [n, () => { store.set('tint:' + d.id, TINTS[n]); render(); }, '', null]), 'Shown on its icon so you can spot it quickly.');
+}
+function openSettings() {
+  const b = $('set-body'); b.textContent = '';
+  const sec = (t) => { const h = document.createElement('div'); h.className = 'set-h'; h.textContent = t; b.appendChild(h); const c = document.createElement('div'); c.className = 'set-c'; b.appendChild(c); return c; };
+  const seg = (c, label, key, opts, storeKey) => {
+    const r = document.createElement('div'); r.className = 'set-r'; r.innerHTML = '<label></label><div class="seg"></div>'; r.querySelector('label').textContent = label;
+    for (const [v, n] of opts) { const x = document.createElement('button'); x.textContent = n; x.className = LOOK[key] === v ? 'on' : ''; x.onclick = () => { LOOK[key] = v; store.set(storeKey, v); applyLook(); for (const y of r.querySelectorAll('button')) y.classList.toggle('on', y === x); render(); }; r.querySelector('.seg').appendChild(x); }
+    c.appendChild(r);
+  };
+  const ap = sec('Appearance');
+  seg(ap, 'Theme', 'theme', [['auto', 'Auto'], ['dark', 'Dark'], ['black', 'Black'], ['light', 'Light']], 'lookTheme');
+  const ar = document.createElement('div'); ar.className = 'set-r'; ar.innerHTML = '<label>Accent colour</label><div class="sw-row"></div>'; ap.appendChild(ar);
+  for (const n of Object.keys(ACCENTS)) { const s = document.createElement('button'); s.className = 'swatch' + (LOOK.accent === n ? ' on' : ''); s.style.background = ACCENTS[n][0]; s.setAttribute('aria-label', n); s.onclick = () => { LOOK.accent = n; store.set('lookAccent', n); applyLook(); for (const y of ar.querySelectorAll('.swatch')) y.classList.toggle('on', y === s); }; ar.querySelector('.sw-row').appendChild(s); }
+  seg(ap, 'Style', 'glass', [['off', 'Solid'], ['on', 'Liquid glass']], 'lookGlass');
+  seg(ap, 'Corners', 'shape', [['sharp', 'Sharp'], ['soft', 'Soft'], ['round', 'Round']], 'lookShape');
+  seg(ap, 'Spacing', 'density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], 'lookDensity');
+  b.insertAdjacentHTML('beforeend', '<div class="prev"><div class="ico">' + ico('monitor') + '</div><div><b>Preview</b><span>Changes apply right away</span></div></div>');
+  const ab = sec('More');
+  const link = (t, small, fn) => { const x = document.createElement('button'); x.className = 'set-link'; x.innerHTML = '<span></span><small></small>'; x.firstChild.textContent = t; x.lastChild.textContent = small || ''; x.onclick = fn; ab.appendChild(x); };
+  link('Show the introduction again', '', () => intro(false));
+  link('Reset looks to default', '', () => { LOOK.theme = 'dark'; LOOK.accent = 'Blue'; LOOK.shape = 'soft'; LOOK.density = 'comfortable'; LOOK.glass = 'off'; for (const k of ['lookTheme', 'lookAccent', 'lookShape', 'lookDensity', 'lookGlass']) store.set(k, ''); applyLook(); openSettings(); render(); });
+  link('Machine colours', 'Tap ⋯ on a machine', () => toast('Open a machine’s ⋯ menu and choose Colour.', 4000, ''));
+  show('settings');
+}
+$('setbtn').innerHTML = ico('gear');
+$('setbtn').onclick = openSettings;
+$('s-back').onclick = () => show('list');

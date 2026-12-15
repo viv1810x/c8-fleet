@@ -29,7 +29,7 @@ async fn main() {
                     println!("{method}: {}", if s.len() > 700 { format!("{}…", &s[..700]) } else { s });
                     break;
                 }
-                Msg::Frame { w, h, jpeg } => println!("frame {w}x{h} {} bytes", jpeg.len()),
+                Msg::Frame { mon, w, h, jpeg } => println!("frame monitor {mon} {w}x{h} {} bytes", jpeg.len()),
                 _ => {}
             }
         }

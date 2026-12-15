@@ -9,12 +9,12 @@ use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 use tokio::{
     net::TcpListener,
-    sync::{mpsc, watch, Mutex},
+    sync::{broadcast, mpsc, Mutex},
 };
 
 enum Ctl {
     Msg(Msg),
-    Frames(Option<watch::Receiver<Option<Arc<screen::Frame>>>>),
+    Frames(Option<broadcast::Receiver<Arc<screen::Frame>>>),
 }
 
 struct Conn {
@@ -72,11 +72,11 @@ pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) 
     let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), chans: Default::default(), next_ch: AtomicU32::new(1) });
 
     let writer = tokio::spawn(async move {
-        let mut frames: Option<watch::Receiver<Option<Arc<screen::Frame>>>> = None;
+        let mut frames: Option<broadcast::Receiver<Arc<screen::Frame>>> = None;
         loop {
             let next_frame = async {
                 match frames.as_mut() {
-                    Some(f) => f.changed().await.is_ok(),
+                    Some(f) => Some(f.recv().await),
                     None => std::future::pending().await,
                 }
             };
@@ -86,13 +86,11 @@ pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) 
                     Some(Ctl::Msg(m)) => { if tx.send(&m).await.is_err() { break; } }
                     Some(Ctl::Frames(f)) => frames = f,
                 },
-                ok = next_frame => {
-                    if !ok { frames = None; continue; }
-                    let fr = frames.as_mut().and_then(|f| f.borrow_and_update().clone());
-                    if let Some(fr) = fr {
-                        if tx.send(&Msg::Frame { w: fr.w, h: fr.h, jpeg: fr.jpeg.clone() }).await.is_err() { break; }
-                    }
-                }
+                r = next_frame => match r {
+                    Some(Ok(fr)) => { if tx.send(&Msg::Frame { mon: fr.mon, w: fr.w, h: fr.h, jpeg: fr.jpeg.clone() }).await.is_err() { break; } }
+                    Some(Err(broadcast::error::RecvError::Lagged(_))) => {} // a slow link skips pictures
+                    _ => frames = None,
+                },
             }
         }
     });
@@ -128,6 +126,11 @@ pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) 
     writer.abort();
 }
 
+fn screen_info(r: &screen::Run) -> Value {
+    let (w, h) = r.size();
+    json!({"w": w, "h": h, "view": r.view(), "mons": r.mons.iter().map(|m| json!({"x": m.x, "y": m.y, "w": m.w, "h": m.h})).collect::<Vec<_>>()})
+}
+
 fn screen_opts(p: &Value) -> (u32, u32, u32) {
     (p["maxw"].as_u64().unwrap_or(1280) as u32, p["fps"].as_u64().unwrap_or(15) as u32, p["quality"].as_u64().unwrap_or(55) as u32)
 }
@@ -159,11 +162,24 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
             if g.is_none() {
                 let (w, f, q) = screen_opts(p);
                 let run = screen::acquire(w, f, q).await?;
-                let _ = conn.ctl.send(Ctl::Frames(Some(run.frames.clone())));
+                let _ = conn.ctl.send(Ctl::Frames(Some(run.frames.subscribe())));
+                for fr in run.latest() {
+                    let _ = conn.ctl.send(Ctl::Msg(Msg::Frame { mon: fr.mon, w: fr.w, h: fr.h, jpeg: fr.jpeg.clone() }));
+                }
                 *g = Some(run);
             }
-            let (w, h) = g.as_ref().map(|r| r.size()).unwrap_or((0, 0));
-            Ok(json!({"w": w, "h": h}))
+            Ok(screen_info(g.as_ref().unwrap()))
+        }
+        "screen.view" => {
+            let run = conn.run.lock().await.clone().ok_or("Start the screen first")?;
+            let mon = p["mon"].as_u64().map(|m| m as usize);
+            let params = if p["maxw"].is_null() { None } else { Some(screen_opts(p)) };
+            run.set_view(mon, params).await?;
+            Ok(screen_info(&run))
+        }
+        "screen.forget" => {
+            screen::forget();
+            Ok(json!(true))
         }
         "screen.stop" => {
             if conn.run.lock().await.take().is_some() {

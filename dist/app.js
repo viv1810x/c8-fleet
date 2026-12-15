@@ -631,7 +631,7 @@ $('m-back').onclick = () => { clearInterval(mTimer); show('list'); load(); };
 $('m-edit').onclick = () => { clearInterval(mTimer); edit(cur); };
 
 // ---------- remote desktop viewer ----------
-const vw = { canvas: null, ctx: null, bmp: null, rect: null, mods: {}, drag: false, ptrs: new Map(), params: { maxw: 1280, fps: 15, quality: 55 }, busy: false, latest: null, shown: false, d: null };
+const vw = { mons: [], view: 0, shots: {}, pending: {}, canvas: null, ctx: null, bmp: null, rect: null, mods: {}, drag: false, ptrs: new Map(), params: { maxw: 1280, fps: 15, quality: 55 }, busy: false, latest: null, shown: false, d: null };
 const SYM = { esc: 0xff1b, tab: 0xff09, enter: 0xff0d, bksp: 0xff08, del: 0xffff, left: 0xff51, up: 0xff52, right: 0xff53, down: 0xff54, home: 0xff50, end: 0xff57, pgup: 0xff55, pgdn: 0xff56, f5: 0xffc2, f11: 0xffc8 };
 const MODSYM = { ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, super: 0xffeb };
 const KEYMAP = { Backspace: 'bksp', Enter: 'enter', Tab: 'tab', Escape: 'esc', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pgup', PageDown: 'pgdn', Delete: 'del', F5: 'f5', F11: 'f11' };
@@ -639,7 +639,7 @@ function vmsg(html, spinner) { const m = $('v-msg'); m.innerHTML = (spinner ? '<
 function vfit() {
   // phone upright: the screen sits at the top at its true shape, the pad below; sideways: screen fills the left, pad on the right
   const st = $('v-stage'), land = window.innerWidth > window.innerHeight;
-  if (!isDesktop && !land) {
+  if (!isDesktop && !land && !inOverview()) {
     const ar = vw.bmp ? vw.bmp.height / vw.bmp.width : 9 / 16;
     st.style.flex = 'none'; st.style.height = Math.round(Math.min(st.parentElement.clientWidth * ar, window.innerHeight * 0.52)) + 'px';
   } else { st.style.flex = ''; st.style.height = ''; }
@@ -649,6 +649,7 @@ function vdraw() {
   const st = $('v-stage'), cv = vw.canvas, dpr = window.devicePixelRatio || 1, w = st.clientWidth, h = st.clientHeight;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const ctx = vw.ctx; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+  if (inOverview()) { drawOverview(ctx, w, h); return; }
   if (!vw.bmp) return;
   const s = Math.min(w / vw.bmp.width, h / vw.bmp.height), dw = vw.bmp.width * s, dh = vw.bmp.height * s, dx = (w - dw) / 2, dy = (h - dh) / 2;
   vw.rect = { x: dx, y: dy, w: dw, h: dh }; ctx.drawImage(vw.bmp, dx, dy, dw, dh);
@@ -658,18 +659,55 @@ function vdraw() {
     ctx.beginPath(); ctx.arc(px, py, 2.5, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
   }
 }
-function onFrame(buf) { vw.latest = buf; if (!vw.busy) pump(); }
+const inOverview = () => vw.mons.length > 1 && vw.view == null;
+function onFrame(buf) {
+  const u8 = buf instanceof ArrayBuffer ? new Uint8Array(buf) : Array.isArray(buf) ? Uint8Array.from(buf) : new Uint8Array(buf.buffer || buf);
+  vw.pending[u8[0]] = u8; if (!vw.busy) pump(); // newest picture of each monitor; older ones are skipped
+}
 async function pump() {
   vw.busy = true;
-  while (vw.latest) {
-    const b = vw.latest; vw.latest = null;
-    const u8 = b instanceof ArrayBuffer ? new Uint8Array(b) : Array.isArray(b) ? Uint8Array.from(b) : new Uint8Array(b.buffer || b);
-    try { const bmp = await createImageBitmap(new Blob([u8.subarray(4)], { type: 'image/jpeg' })); if (vw.bmp) vw.bmp.close(); vw.bmp = bmp; vdraw(); if (!vw.shown) { vw.shown = true; $('v-msg').hidden = true; } } catch {}
+  for (;;) {
+    const k = Object.keys(vw.pending)[0]; if (k === undefined) break;
+    const u8 = vw.pending[k]; delete vw.pending[k]; const mon = u8[0];
+    if (!inOverview() && mon !== (vw.view || 0)) continue; // a picture of a screen we are no longer showing
+    try {
+      const bmp = await createImageBitmap(new Blob([u8.subarray(5)], { type: 'image/jpeg' }));
+      const old = vw.shots[mon]; vw.shots[mon] = bmp; if (!inOverview()) vw.bmp = bmp;
+      if (old && old !== bmp) { try { old.close(); } catch {} }
+      vdraw(); if (!vw.shown) { vw.shown = true; $('v-msg').hidden = true; }
+    } catch {}
   }
   vw.busy = false;
 }
+// every monitor drawn small, laid out like they are on the desk
+function drawOverview(ctx, w, h) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const m of vw.mons) { x0 = Math.min(x0, m.x); y0 = Math.min(y0, m.y); x1 = Math.max(x1, m.x + m.w); y1 = Math.max(y1, m.y + m.h); }
+  const pad = 14, s = Math.min((w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0));
+  const ox = (w - (x1 - x0) * s) / 2 - x0 * s, oy = (h - (y1 - y0) * s) / 2 - y0 * s;
+  vw.ov = [];
+  vw.mons.forEach((m, i) => {
+    const r = { x: ox + m.x * s + 2, y: oy + m.y * s + 2, w: m.w * s - 4, h: m.h * s - 4 }; vw.ov.push(r);
+    ctx.fillStyle = '#15171c'; ctx.fillRect(r.x, r.y, r.w, r.h);
+    const b = vw.shots[i]; if (b) ctx.drawImage(b, r.x, r.y, r.w, r.h);
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.beginPath(); ctx.arc(r.x + 16, r.y + 16, 11, 0, 7); ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = '600 13px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), r.x + 16, r.y + 16.5);
+  });
+}
+function setOv() {
+  const ov = inOverview(); $('viewer').classList.toggle('ov', ov);
+  $('v-mons').hidden = !(vw.mons.length > 1 && !ov);
+  $('v-title').textContent = (vw.d.name || vw.d.host) + (vw.mons.length > 1 && !ov ? ' · ' + ((vw.view || 0) + 1) : '');
+}
+async function selectMon(i) {
+  try { await A('screen.view', Object.assign({ mon: i }, vw.params)); } catch (e) { return toast(agentErr(e, vw.d) || 'Could not open that screen', 5000); }
+  vw.view = i; vw.bmp = vw.shots[i] || null; vw.cx = 0.5; vw.cy = 0.5; setOv(); vdraw();
+}
 async function openViewer(d) {
   clearInterval(mTimer); cur = d; vw.d = d; vw.shown = false; vw.bmp = null; vw.mods = {}; vw.drag = false; vw.cx = 0.5; vw.cy = 0.5;
+  for (const b of Object.values(vw.shots)) { try { b.close(); } catch {} }
+  vw.shots = {}; vw.pending = {}; vw.mons = []; vw.view = 0; $('viewer').classList.remove('ov'); $('v-mons').hidden = true;
   for (const b of $('v-keys').querySelectorAll('button')) b.classList.remove('on');
   show('viewer'); $('v-title').textContent = d.name || d.host;
   vw.canvas = $('v-canvas'); vw.ctx = vw.canvas.getContext('2d'); vdraw();
@@ -679,7 +717,9 @@ async function openViewer(d) {
     await invoke('agent_sink', { id: d.id, onFrame: ch });
     const route = await invoke('agent_route', { id: d.id });
     if (route !== 'lan' && !vw.custom) vw.params = { maxw: 960, fps: 10, quality: 40 };
-    await A('screen.start', vw.params);
+    const st = await A('screen.start', vw.params);
+    vw.mons = (st && st.mons) || []; vw.view = vw.mons.length > 1 ? (st.view == null ? null : st.view) : 0; setOv(); vdraw();
+    if (inOverview()) toast('Tap a screen to open it', 3000, '');
     if (!isMobile()) setTimeout(() => $('v-text').focus(), 100);
   } catch (e) {
     const m = vmsg('<h3>Can’t show the screen</h3><p></p><button class="btn pri" id="v-retry">Try again</button><button class="btn ghost" id="v-x">Back</button>');
@@ -711,6 +751,12 @@ function typeText(t) {
   const c = $('v-canvas');
   c.oncontextmenu = (e) => e.preventDefault();
   c.onpointerdown = (e) => {
+    if (inOverview()) {
+      const rc = c.getBoundingClientRect(), px = e.clientX - rc.left, py = e.clientY - rc.top;
+      const i = (vw.ov || []).findIndex((r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
+      if (i >= 0) selectMon(i);
+      return;
+    }
     c.setPointerCapture(e.pointerId); const n = norm(e);
     if (e.pointerType === 'mouse') { sendMove(n); Asend('in.btn', { b: e.button === 2 ? 273 : e.button === 1 ? 274 : 272, down: true }); return; }
     vw.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: Date.now(), moved: false, long: false });
@@ -721,6 +767,7 @@ function typeText(t) {
     } else { clearTimeout(vw.lp); for (const p of vw.ptrs.values()) p.moved = true; }
   };
   c.onpointermove = (e) => {
+    if (inOverview()) return;
     if (e.pointerType === 'mouse') { sendMove(norm(e)); return; }
     const p = vw.ptrs.get(e.pointerId); if (!p) return;
     const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
@@ -729,6 +776,7 @@ function typeText(t) {
     else if (vw.ptrs.size === 2) Asend('in.scroll', { dx: -dx * 0.4, dy: -dy * 0.4 });
   };
   const up = (e) => {
+    if (inOverview()) return;
     if (e.pointerType === 'mouse') { Asend('in.btn', { b: e.button === 2 ? 273 : e.button === 1 ? 274 : 272, down: false }); return; }
     const p = vw.ptrs.get(e.pointerId); clearTimeout(vw.lp);
     if (p && vw.ptrs.size === 1) {
@@ -765,9 +813,18 @@ function typeText(t) {
     };
   }
   $('v-close').onclick = closeViewer;
+  $('v-mons').onclick = async () => {
+    try { await A('screen.view', { mon: null }); } catch (e) { return toast(agentErr(e, vw.d), 5000); }
+    vw.view = null; vw.bmp = null; setOv(); vdraw(); toast('Tap a screen to open it', 2500, '');
+  };
   $('v-quality').onclick = () => {
-    const set = (maxw, fps, quality, label) => async () => { vw.params = { maxw, fps, quality }; vw.custom = true; try { await A('screen.stop'); } catch {} openViewer(vw.d); toast(label, 2000, ''); };
-    sheet('Picture quality', [['Fast (best on slow Wi-Fi)', set(960, 12, 40, 'Fast')], ['Balanced', set(1280, 15, 55, 'Balanced')], ['Sharp', set(1920, 15, 72, 'Sharp')]], 'Applies right away.');
+    const set = (maxw, fps, quality, label) => async () => {
+      vw.params = { maxw, fps, quality }; vw.custom = true;
+      try { await A('screen.view', Object.assign({ mon: vw.view }, vw.params)); } catch { try { await A('screen.stop'); } catch {} openViewer(vw.d); }
+      toast(label, 2000, '');
+    };
+    const again = async () => { try { await A('screen.stop'); await A('screen.forget'); } catch {} openViewer(vw.d); toast('Choose your screens on that computer', 6000, ''); };
+    sheet('Picture quality', [['Fast (best on slow Wi-Fi)', set(960, 12, 40, 'Fast')], ['Balanced', set(1280, 15, 55, 'Balanced')], ['Sharp', set(1920, 15, 72, 'Sharp')], ['Full size (the screen’s own resolution)', set(3840, 12, 75, 'Full size')], ['Choose which screens to share again', again]], 'Applies right away.');
   };
 })();
 

@@ -40,7 +40,7 @@ pub enum Msg {
     /// Agent -> app, unsolicited.
     Event { name: String, data: Value },
     /// Agent -> app: one JPEG picture of the screen.
-    Frame { w: u16, h: u16, jpeg: Vec<u8> },
+    Frame { mon: u8, w: u16, h: u16, jpeg: Vec<u8> },
     /// Both ways: bytes of a forwarded TCP connection (for SSH) opened with the `tcp.open` request.
     Data { ch: u32, data: Vec<u8> },
     /// Both ways: that forwarded connection ended.
@@ -71,9 +71,10 @@ impl Msg {
                 v.extend_from_slice(&ch.to_be_bytes());
                 v
             }
-            Msg::Frame { w, h, jpeg } => {
-                let mut v = Vec::with_capacity(5 + jpeg.len());
-                v.push(4);
+            Msg::Frame { mon, w, h, jpeg } => {
+                let mut v = Vec::with_capacity(6 + jpeg.len());
+                v.push(7);
+                v.push(*mon);
                 v.extend_from_slice(&w.to_be_bytes());
                 v.extend_from_slice(&h.to_be_bytes());
                 v.extend_from_slice(jpeg);
@@ -84,11 +85,23 @@ impl Msg {
 
     pub fn decode(b: &[u8]) -> Result<Msg, String> {
         let (&kind, rest) = b.split_first().ok_or("empty message")?;
+        if kind == 7 {
+            if rest.len() < 5 {
+                return Err("short frame".into());
+            }
+            return Ok(Msg::Frame {
+                mon: rest[0],
+                w: u16::from_be_bytes([rest[1], rest[2]]),
+                h: u16::from_be_bytes([rest[3], rest[4]]),
+                jpeg: rest[5..].to_vec(),
+            });
+        }
         if kind == 4 {
             if rest.len() < 4 {
                 return Err("short frame".into());
             }
             return Ok(Msg::Frame {
+                mon: 0,
                 w: u16::from_be_bytes([rest[0], rest[1]]),
                 h: u16::from_be_bytes([rest[2], rest[3]]),
                 jpeg: rest[4..].to_vec(),

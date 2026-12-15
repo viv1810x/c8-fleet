@@ -110,9 +110,10 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
                         let _ = s.send(result);
                     }
                 }
-                Ok(Msg::Frame { w, h, jpeg }) => {
+                Ok(Msg::Frame { mon, w, h, jpeg }) => {
                     if let Some(sink) = c2.sink.lock().unwrap().as_ref() {
-                        let mut b = Vec::with_capacity(4 + jpeg.len());
+                        let mut b = Vec::with_capacity(5 + jpeg.len());
+                        b.push(mon);
                         b.extend_from_slice(&w.to_be_bytes());
                         b.extend_from_slice(&h.to_be_bytes());
                         b.extend_from_slice(&jpeg);

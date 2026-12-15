@@ -125,8 +125,15 @@
 <div id="viewer" class="screen" hidden>
   <header class="bar"><button id="v-close" class="tb">‹ Close</button><h2 id="v-title"></h2><button id="v-quality" class="tb">Quality</button></header>
   <div id="v-stage"><canvas id="v-canvas"></canvas><div id="v-msg" hidden></div></div>
+  <div id="v-panel">
+    <div id="v-pad" aria-label="Trackpad"></div>
+    <div id="v-side">
+      <button id="vb-l" class="vb"><span>Left</span></button>
+      <button id="vb-r" class="vb"><span>Right</span></button>
+      <button id="vb-k" class="vb kb" aria-label="Keyboard"><svg viewBox="0 0 48 48" width="30" height="30" fill="currentColor"><rect x="3" y="9" width="42" height="30" rx="7" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="11" cy="18" r="2.3"/><circle cx="18.5" cy="18" r="2.3"/><circle cx="26" cy="18" r="2.3"/><circle cx="33.5" cy="18" r="2.3"/><circle cx="37" cy="18" r="2.3"/><circle cx="11" cy="25" r="2.3"/><circle cx="18.5" cy="25" r="2.3"/><circle cx="26" cy="25" r="2.3"/><circle cx="33.5" cy="25" r="2.3"/><circle cx="37" cy="25" r="2.3"/><rect x="13" y="30" width="22" height="3.6" rx="1.8"/></svg></button>
+    </div>
+  </div>
   <div id="v-keys">
-    <button id="vk-kbd" class="wide">Keyboard</button><button id="vk-drag" class="wide">Drag</button>
     <button data-m="ctrl">Ctrl</button><button data-m="alt">Alt</button><button data-m="shift">Shift</button><button data-m="super">Super</button>
     <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="enter">Enter</button><button data-k="bksp">⌫</button><button data-k="del">Del</button>
     <button data-k="left">←</button><button data-k="up">↑</button><button data-k="down">↓</button><button data-k="right">→</button>

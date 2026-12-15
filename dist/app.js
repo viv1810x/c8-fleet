@@ -636,13 +636,27 @@ const SYM = { esc: 0xff1b, tab: 0xff09, enter: 0xff0d, bksp: 0xff08, del: 0xffff
 const MODSYM = { ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, super: 0xffeb };
 const KEYMAP = { Backspace: 'bksp', Enter: 'enter', Tab: 'tab', Escape: 'esc', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pgup', PageDown: 'pgdn', Delete: 'del', F5: 'f5', F11: 'f11' };
 function vmsg(html, spinner) { const m = $('v-msg'); m.innerHTML = (spinner ? '<div class="spin"></div>' : '') + html; m.hidden = false; return m; }
+function vfit() {
+  // phone upright: the screen sits at the top at its true shape, the pad below; sideways: screen fills the left, pad on the right
+  const st = $('v-stage'), land = window.innerWidth > window.innerHeight;
+  if (!isDesktop && !land) {
+    const ar = vw.bmp ? vw.bmp.height / vw.bmp.width : 9 / 16;
+    st.style.flex = 'none'; st.style.height = Math.round(Math.min(st.parentElement.clientWidth * ar, window.innerHeight * 0.52)) + 'px';
+  } else { st.style.flex = ''; st.style.height = ''; }
+}
 function vdraw() {
+  vfit();
   const st = $('v-stage'), cv = vw.canvas, dpr = window.devicePixelRatio || 1, w = st.clientWidth, h = st.clientHeight;
   if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
   const ctx = vw.ctx; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
   if (!vw.bmp) return;
   const s = Math.min(w / vw.bmp.width, h / vw.bmp.height), dw = vw.bmp.width * s, dh = vw.bmp.height * s, dx = (w - dw) / 2, dy = (h - dh) / 2;
   vw.rect = { x: dx, y: dy, w: dw, h: dh }; ctx.drawImage(vw.bmp, dx, dy, dw, dh);
+  if (!isDesktop && vw.cx != null) { // where the pad's pointer is
+    const px = dx + vw.cx * dw, py = dy + vw.cy * dh;
+    ctx.beginPath(); ctx.arc(px, py, 9, 0, 7); ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(px, py, 2.5, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
+  }
 }
 function onFrame(buf) { vw.latest = buf; if (!vw.busy) pump(); }
 async function pump() {
@@ -655,7 +669,7 @@ async function pump() {
   vw.busy = false;
 }
 async function openViewer(d) {
-  clearInterval(mTimer); cur = d; vw.d = d; vw.shown = false; vw.bmp = null; vw.mods = {}; vw.drag = false;
+  clearInterval(mTimer); cur = d; vw.d = d; vw.shown = false; vw.bmp = null; vw.mods = {}; vw.drag = false; vw.cx = 0.5; vw.cy = 0.5;
   for (const b of $('v-keys').querySelectorAll('button')) b.classList.remove('on');
   show('viewer'); $('v-title').textContent = d.name || d.host;
   vw.canvas = $('v-canvas'); vw.ctx = vw.canvas.getContext('2d'); vdraw();
@@ -677,7 +691,7 @@ async function closeViewer() {
   vw.ch = null; vw.bmp = null; $('v-text').blur();
   openMachine(vw.d);
 }
-function sendMove(n) { vw.pm = n; if (!vw.raf) vw.raf = requestAnimationFrame(() => { vw.raf = 0; Asend('in.move', { x: vw.pm.x, y: vw.pm.y }); }); }
+function sendMove(n) { vw.pm = n; vw.cx = n.x; vw.cy = n.y; if (!vw.raf) vw.raf = requestAnimationFrame(() => { vw.raf = 0; Asend('in.move', { x: vw.pm.x, y: vw.pm.y }); if (vw.bmp) vdraw(); }); }
 function norm(e) {
   const r = vw.canvas.getBoundingClientRect(), p = vw.rect || { x: 0, y: 0, w: r.width, h: r.height };
   return { x: Math.min(1, Math.max(0, (e.clientX - r.left - p.x) / p.w)), y: Math.min(1, Math.max(0, (e.clientY - r.top - p.y) / p.h)) };
@@ -945,3 +959,58 @@ async function openPhone() {
 }
 $('p-back').onclick = () => show('list');
 $('p-link').onclick = () => $('linkbtn').click();
+
+// ---------- trackpad (phone): a pad for the mouse, click buttons and a keyboard button ----------
+(function padInit() {
+  const pad = $('v-pad'), P = new Map();
+  const press = (b, down) => Asend('in.btn', { b, down });
+  const buzz = () => { if (navigator.vibrate) navigator.vibrate(8); };
+  const moveBy = (dx, dy) => {
+    const r = vw.rect || { w: vw.canvas.clientWidth, h: vw.canvas.clientHeight };
+    const g = 1.4 + Math.min(Math.hypot(dx, dy) / 8, 2.2);
+    vw.cx = Math.min(1, Math.max(0, (vw.cx == null ? 0.5 : vw.cx) + dx * g / r.w));
+    vw.cy = Math.min(1, Math.max(0, (vw.cy == null ? 0.5 : vw.cy) + dy * g / r.h));
+    sendMove({ x: vw.cx, y: vw.cy });
+  };
+  pad.oncontextmenu = (e) => e.preventDefault();
+  pad.onpointerdown = (e) => {
+    pad.setPointerCapture(e.pointerId); pad.classList.add('on');
+    P.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: Date.now(), moved: false });
+    if (P.size === 1) {
+      vw.peak = 1; vw.scrolled = false; vw.gt0 = Date.now();
+      if (Date.now() - (vw.lastTap || 0) < 320) { vw.padDrag = true; press(272, true); buzz(); } // tap, then touch again and hold: drag
+    } else { vw.peak = Math.max(vw.peak || 0, P.size); }
+  };
+  pad.onpointermove = (e) => {
+    const p = P.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 8) p.moved = true;
+    if (P.size === 1) { if (p.moved) moveBy(dx, dy); }
+    else if (P.size >= 2) { vw.scrolled = vw.scrolled || p.moved; Asend('in.scroll', { dx: -dx * 0.25, dy: -dy * 0.25 }); }
+  };
+  const up = (e) => {
+    const p = P.get(e.pointerId); if (!p) return;
+    P.delete(e.pointerId);
+    if (P.size === 0) {
+      pad.classList.remove('on');
+      const quick = Date.now() - vw.gt0 < 280;
+      if (vw.padDrag) { press(272, false); vw.padDrag = false; vw.lastTap = 0; }
+      else if (e.type === 'pointerup' && quick && !p.moved && vw.peak === 1) { press(272, true); press(272, false); vw.lastTap = Date.now(); }
+      else if (e.type === 'pointerup' && quick && vw.peak === 2 && !vw.scrolled) { press(273, true); press(273, false); buzz(); }
+    }
+  };
+  pad.onpointerup = up; pad.onpointercancel = up;
+  const hold = (el, b) => {
+    el.addEventListener('mousedown', (e) => e.preventDefault());
+    el.onpointerdown = (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); press(b, true); buzz(); };
+    const rel = () => { if (el.classList.contains('on')) { el.classList.remove('on'); press(b, false); } };
+    el.onpointerup = rel; el.onpointercancel = rel; el.oncontextmenu = (e) => e.preventDefault();
+  };
+  hold($('vb-l'), 272); hold($('vb-r'), 273);
+  const kb = $('vb-k'), t = $('v-text'), v = $('viewer');
+  kb.addEventListener('mousedown', (e) => e.preventDefault());
+  kb.onclick = () => { if (document.activeElement === t) t.blur(); else t.focus(); };
+  t.addEventListener('focus', () => v.classList.add('kbd'));
+  t.addEventListener('blur', () => v.classList.remove('kbd'));
+  window.addEventListener('orientationchange', () => setTimeout(() => { if (!v.hidden) vdraw(); }, 150));
+})();

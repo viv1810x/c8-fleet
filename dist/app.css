@@ -341,3 +341,29 @@ body.desktop #list #tabs{margin-right:var(--gut)}
 .pgrid .pb{font-size:13px}
 .ptype{display:flex;gap:8px;margin-top:10px}.ptype input{flex:1;background:var(--s2);border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--tx);font:inherit;min-width:0}
 .ptype button{padding:0 16px;border-radius:12px;background:var(--s2);font-weight:600}
+
+/* trackpad viewer (phone) */
+#v-panel{display:none}
+#v-keys{display:none}
+#viewer.kbd #v-keys,body.desktop #v-keys{display:flex}
+body:not(.desktop) #v-panel{display:flex;flex:1;min-height:0;gap:10px;padding:10px var(--gut) calc(10px + env(safe-area-inset-bottom));background:linear-gradient(#000,var(--bg))}
+#v-pad{flex:1;min-width:0;border-radius:26px;border:1px solid var(--line);touch-action:none;user-select:none;-webkit-user-select:none;position:relative;
+  background-color:var(--s1);background-image:radial-gradient(circle,color-mix(in srgb,var(--tx) 30%,transparent) 1.6px,transparent 2.2px);background-size:22px 22px;background-position:11px 11px;
+  box-shadow:inset 0 2px 14px #0008,inset 0 0 0 1px #ffffff0a}
+#v-pad.on{border-color:var(--acc)}
+#v-side{width:92px;display:flex;flex-direction:column;gap:10px;flex:none}
+.vb{flex:1;border-radius:20px;background:var(--s2);border:1px solid var(--line);color:var(--tx);font-size:15px;font-weight:600;touch-action:none;user-select:none;-webkit-user-select:none;display:grid;place-items:center}
+.vb.on{background:var(--acc);color:#fff}
+.vb.kb{flex:none;height:76px;color:var(--acc2)}
+#viewer.kbd .vb.kb{background:var(--acc);color:#fff}
+@media (orientation:landscape){
+  body:not(.desktop) #viewer{flex-direction:row}
+  body:not(.desktop) #viewer>header.bar{position:absolute;left:0;top:0;width:calc(100% - 290px);background:none;border:0;box-shadow:none;pointer-events:none;z-index:5;padding-top:6px;-webkit-backdrop-filter:none;backdrop-filter:none}
+  body:not(.desktop) #viewer>header.bar h2{display:none}
+  body:not(.desktop) #viewer>header.bar .tb{pointer-events:auto;background:#000a;border-radius:14px;padding:8px 14px;color:#fff;font-size:14px}
+  body:not(.desktop) #v-stage{flex:1;min-width:0;height:100%}
+  body:not(.desktop) #v-panel{flex:none;width:290px;flex-direction:column;padding:10px 12px calc(10px + env(safe-area-inset-bottom)) 8px}
+  body:not(.desktop) #v-side{width:auto;flex-direction:row;height:64px}
+  body:not(.desktop) .vb.kb{height:auto;width:64px;flex:none}
+  body:not(.desktop) #viewer.kbd #v-keys{position:absolute;left:0;bottom:0;width:calc(100% - 290px);z-index:6}
+}

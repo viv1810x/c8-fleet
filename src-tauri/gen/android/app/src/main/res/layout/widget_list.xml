@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/root"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/fw_bg" android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp" android:paddingBottom="6dp">
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Fleet" android:textColor="@color/fw_text" android:textSize="18sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/count" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="@color/fw_sub" android:textSize="13sp" android:layout_marginEnd="12dp"/>
+        <TextView android:id="@+id/refresh" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="↻" android:textColor="@color/fw_accent" android:textSize="22sp" android:padding="4dp"/>
+    </LinearLayout>
+    <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center" android:text="No machines yet. Open Fleet and add one." android:textColor="@color/fw_sub" android:textSize="14sp" android:visibility="gone"/>
+    <LinearLayout android:id="@+id/r1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp" android:visibility="gone">
+        <TextView android:id="@+id/d1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="14sp" android:layout_marginEnd="10dp"/>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/n1" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_text" android:textSize="15sp" android:textStyle="bold"/>
+            <TextView android:id="@+id/s1" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_sub" android:textSize="12sp"/>
+        </LinearLayout>
+        <TextView android:id="@+id/w1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Wake" android:textColor="@color/fw_accent" android:textSize="13sp" android:textStyle="bold"
+            android:background="@drawable/fw_pill" android:paddingHorizontal="14dp" android:paddingVertical="7dp" android:visibility="gone"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/r2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp" android:visibility="gone">
+        <TextView android:id="@+id/d2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="14sp" android:layout_marginEnd="10dp"/>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/n2" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_text" android:textSize="15sp" android:textStyle="bold"/>
+            <TextView android:id="@+id/s2" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_sub" android:textSize="12sp"/>
+        </LinearLayout>
+        <TextView android:id="@+id/w2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Wake" android:textColor="@color/fw_accent" android:textSize="13sp" android:textStyle="bold"
+            android:background="@drawable/fw_pill" android:paddingHorizontal="14dp" android:paddingVertical="7dp" android:visibility="gone"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/r3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp" android:visibility="gone">
+        <TextView android:id="@+id/d3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="14sp" android:layout_marginEnd="10dp"/>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/n3" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_text" android:textSize="15sp" android:textStyle="bold"/>
+            <TextView android:id="@+id/s3" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_sub" android:textSize="12sp"/>
+        </LinearLayout>
+        <TextView android:id="@+id/w3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Wake" android:textColor="@color/fw_accent" android:textSize="13sp" android:textStyle="bold"
+            android:background="@drawable/fw_pill" android:paddingHorizontal="14dp" android:paddingVertical="7dp" android:visibility="gone"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/r4" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp" android:visibility="gone">
+        <TextView android:id="@+id/d4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="14sp" android:layout_marginEnd="10dp"/>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/n4" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_text" android:textSize="15sp" android:textStyle="bold"/>
+            <TextView android:id="@+id/s4" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_sub" android:textSize="12sp"/>
+        </LinearLayout>
+        <TextView android:id="@+id/w4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Wake" android:textColor="@color/fw_accent" android:textSize="13sp" android:textStyle="bold"
+            android:background="@drawable/fw_pill" android:paddingHorizontal="14dp" android:paddingVertical="7dp" android:visibility="gone"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/r5" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:gravity="center_vertical" android:orientation="horizontal" android:paddingHorizontal="6dp" android:visibility="gone">
+        <TextView android:id="@+id/d5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="●" android:textSize="14sp" android:layout_marginEnd="10dp"/>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/n5" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_text" android:textSize="15sp" android:textStyle="bold"/>
+            <TextView android:id="@+id/s5" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:ellipsize="end" android:textColor="@color/fw_sub" android:textSize="12sp"/>
+        </LinearLayout>
+        <TextView android:id="@+id/w5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Wake" android:textColor="@color/fw_accent" android:textSize="13sp" android:textStyle="bold"
+            android:background="@drawable/fw_pill" android:paddingHorizontal="14dp" android:paddingVertical="7dp" android:visibility="gone"/>
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fw_bg">#F2F4F8</color>
+    <color name="fw_text">#14161B</color>
+    <color name="fw_sub">#566070</color>
+    <color name="fw_accent">#3A6BE8</color>
+    <color name="fw_pill">#DCE5FB</color>
+</resources>

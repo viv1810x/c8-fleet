@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fw_list_desc">Your machines with live status. Tap Wake to start a sleeping PC.</string>
+    <string name="fw_summary_desc">How many of your machines are online.</string>
+</resources>

@@ -57,6 +57,15 @@ Download `fleet-*-android.apk` from the latest release and open it
 (allow installs from this source when Android asks). Updates install over the old version.
 On Android 17 and later, allow "Nearby devices" when asked, so Fleet can reach machines on your network.
 
+## Home-screen widgets (Android)
+
+Long-press the home screen, choose Widgets, then Fleet:
+
+- **Fleet machines** (4x3): up to five machines with live online/offline status and a **Wake** button for sleeping PCs. Tap a machine to open Fleet, ↻ to refresh.
+- **Fleet status** (2x1): "3 / 5 machines online" at a glance.
+
+They refresh every 30 minutes, when you tap ↻, and whenever you leave the app. They follow the phone's light or dark theme.
+
 ## Add a machine with a QR code
 
 1. On the machine, open a terminal and run `fleet-qr`.

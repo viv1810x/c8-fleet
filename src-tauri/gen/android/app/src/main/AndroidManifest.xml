@@ -37,6 +37,15 @@
             </intent-filter>
         </service>
 
+        <receiver android:name=".FleetListWidget" android:exported="true" android:label="Fleet machines">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/fleet_widget_list_info" />
+        </receiver>
+        <receiver android:name=".FleetSummaryWidget" android:exported="true" android:label="Fleet status">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/fleet_widget_summary_info" />
+        </receiver>
+
         <provider
           android:name="androidx.core.content.FileProvider"
           android:authorities="${applicationId}.fileprovider"

@@ -18,6 +18,7 @@
       <button id="linkbtn" class="ib" aria-label="Phone and computer"></button>
     </div>
   </header>
+  <div id="phonecard" hidden></div>
   <div id="tabs" role="tablist">
     <button role="tab" data-g="pc"><span class="lbl">Computers</span><span class="n"></span></button>
     <button role="tab" data-g="server"><span class="lbl">Servers</span><span class="n"></span></button>
@@ -104,6 +105,11 @@
     <div class="w-btns"><button id="w-add" class="btn pri">Add a machine</button><button id="w-link" class="btn">Pair a phone</button></div>
     <p class="w-hint">Ctrl+N new machine · Ctrl+, settings · right-click a machine for more</p>
   </div>
+</div>
+
+<div id="phone" class="screen" hidden>
+  <header class="bar"><button id="p-back" class="tb">‹ Back</button><h2>Phone</h2><button id="p-link" class="tb">Pairing</button></header>
+  <div id="p-body"></div>
 </div>
 
 <div id="settings" class="screen" hidden>

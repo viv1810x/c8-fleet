@@ -15,6 +15,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::{net::TcpStream, sync::mpsc};
 
 mod agent;
+mod phone;
 mod link;
 
 // ---------- devices ----------
@@ -366,7 +367,7 @@ pub fn run() {
             list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::save_chunk, agent::agent_route, agent::agent_ping, check_port, wake, open_url,
             ssh_open, ssh_input, ssh_resize, ssh_close,
             link::is_desktop, link::pairing_info, link::new_code, link::forget_phone, link::send_to_phone,
-            link::set_phone_adb, link::adb_setup, link::adb_connect, link::mirror,
+            link::set_phone_adb, link::adb_setup, link::adb_connect, link::mirror, phone::phone_tools, phone::install_phone_tools, phone::phone_info, phone::phone_do,
             link::pair_with, link::desktop_link, link::unpair_desktop, link::inbox_poll, link::desktop_devices
         ])
         .run(tauri::generate_context!())

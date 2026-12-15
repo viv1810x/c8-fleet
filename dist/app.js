@@ -40,6 +40,9 @@ const P = {
   file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  vol: '<path d="M4 9v6h4l5 4V5L8 9H4zM16.5 9a4 4 0 0 1 0 6"/>',
+  play: '<path d="M8 5l11 7-11 7V5z"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4V8zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
 };
 const ico = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[n] || '') + '</svg>';
@@ -779,7 +782,7 @@ function intro(first) {
 
 (async () => {
   try { isDesktop = await invoke('is_desktop'); if (!isDesktop) startInbox(); } catch {}
-  show('list'); await load();
+  show('list'); await load(); refreshPhones();
   if (store.get('fleetIntro') !== '2') intro(true);
 })();
 
@@ -839,7 +842,7 @@ if (document.body.classList.contains('desktop')) {
     else if ((e.ctrlKey || e.metaKey) && e.key === ',') { e.preventDefault(); openSettings(); }
     else if (e.key === 'Escape' && !inField) {
       if (!$('sheet').hidden) $('sheet').hidden = true;
-      else if (!$('settings').hidden || !$('edit').hidden || !$('link').hidden) show('list');
+      else if (!$('settings').hidden || !$('edit').hidden || !$('link').hidden || !$('phone').hidden) show('list');
       else if (!$('machine').hidden) { clearInterval(mTimer); show('list'); render(); }
     }
   });
@@ -885,3 +888,57 @@ function fillFromScan(nd) {
   e.agentPort.value = nd.agentPort || ''; e.agentKey.value = nd.agentKey; e.agentHost.value = nd.agentHost; editRelay = nd.agentRelay; e.tsHost.value = nd.tsHost || ''; sshVis();
   $('e-title').textContent = 'New from QR';
 }
+
+// ---------- phone pane (desktop): mirror and control the paired phone ----------
+let phones = [];
+async function refreshPhones() {
+  if (!isDesktop) return;
+  try { phones = (await invoke('pairing_info')).phones || []; } catch { phones = []; }
+  const pc = $('phonecard');
+  if (!document.body.classList.contains('desktop') || !phones.length) { pc.hidden = true; pc.textContent = ''; return; }
+  const ph = phones.find((p) => p.adb) || phones[0];
+  pc.hidden = false; pc.textContent = '';
+  const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button');
+  c.innerHTML = '<div class="ico">' + ico('phone') + '</div><div class="t"><div class="n"></div><div class="s"></div></div>';
+  c.querySelector('.n').textContent = ph.name || 'Phone'; c.querySelector('.s').textContent = ph.adb ? 'Mirror and control' : 'Set up screen control';
+  c.onclick = openPhone; pc.appendChild(c);
+}
+async function openPhone() {
+  show('phone'); const b = $('p-body'); b.textContent = '';
+  const add = (html) => { const d = document.createElement('div'); d.innerHTML = html; b.appendChild(d.firstElementChild || d); return b.lastElementChild; };
+  await refreshPhones().catch(() => {});
+  const ph = phones.find((p) => p.adb);
+  if (!phones.length) {
+    add('<div class="banner"><b>No phone paired yet</b><p>Open Fleet on your phone, tap the link icon and scan the code shown here. You only do this once.</p></div>');
+    const x = document.createElement('button'); x.className = 'btn pri'; x.textContent = 'Show the pairing code'; x.onclick = () => { $('linkbtn').click(); }; b.appendChild(x); return;
+  }
+  if (!ph) {
+    add('<div class="banner"><b>One more step: screen control</b><p>On the phone open Settings › Developer options › Wireless debugging, then in Fleet choose “Set up screen control”. You do this once.</p></div>');
+    const x = document.createElement('button'); x.className = 'btn pri'; x.textContent = 'Set up screen control'; x.onclick = () => { $('linkbtn').click(); }; b.appendChild(x); return;
+  }
+  let tools = { adb: true, scrcpy: true };
+  try { tools = await invoke('phone_tools'); } catch {}
+  if (!tools.scrcpy || !tools.adb) {
+    const bn = add('<div class="banner"><b>Screen tools needed</b><p>Showing the phone’s screen uses a free open-source tool (scrcpy). Fleet can download it for you; the download is checked against its published checksum.</p></div>');
+    const x = document.createElement('button'); x.className = 'btn pri'; x.textContent = 'Install screen tools';
+    x.onclick = async () => { x.disabled = true; x.textContent = 'Downloading…'; try { await invoke('install_phone_tools'); toast('Screen tools installed', 3000, ''); openPhone(); } catch (e) { x.disabled = false; x.textContent = 'Install screen tools'; toast(nice(e), 7000); } };
+    bn.appendChild(x);
+  }
+  const hero = add('<div class="phero"><div class="pic">' + ico('phone') + '</div><div class="t"><div class="n"></div><div class="s">Connecting…</div></div></div>');
+  hero.querySelector('.n').textContent = ph.name || 'Phone';
+  const open = document.createElement('button'); open.className = 'btn pri'; open.textContent = 'Open phone screen'; hero.appendChild(open);
+  open.onclick = async () => { open.disabled = true; try { await invoke('adb_connect', { serial: ph.adb }); await invoke('mirror', { serial: ph.adb }); toast('Opening the phone window…', 2500, ''); } catch (e) { toast(nice(e), 7000); } open.disabled = false; };
+  invoke('phone_info', { serial: ph.adb }).then((i) => { hero.querySelector('.n').textContent = i.model || ph.name; hero.querySelector('.s').textContent = (i.battery != null ? 'Battery ' + i.battery + '%' + (i.charging ? ' · charging' : '') : 'Connected') + ' · ' + ph.adb; })
+    .catch(() => { hero.querySelector('.s').textContent = 'Not reachable. Is Wireless debugging on, on the same Wi-Fi? Tap Open phone screen to reconnect.'; });
+  const card = document.createElement('div'); card.className = 'mc'; card.innerHTML = '<h3><span>Controls</span></h3><div class="pgrid"></div><div class="ptype"><input placeholder="Type on the phone" autocapitalize="none"><button>Send</button><button data-a="enter">↵</button><button data-a="backspace">⌫</button></div>'; b.appendChild(card);
+  const g = card.querySelector('.pgrid');
+  const act = (label, icon, action) => { const x = document.createElement('button'); x.className = 'pb'; x.innerHTML = ico(icon) + '<span></span>'; x.querySelector('span').textContent = label; x.onclick = async () => { try { const r = await invoke('phone_do', { serial: ph.adb, action }); if (action === 'screenshot') toast('Saved to ' + r, 5000, ''); } catch (e) { toast(nice(e), 6000); } }; g.appendChild(x); };
+  act('Back', 'back', 'back'); act('Home', 'monitor', 'home'); act('Recents', 'layers', 'recents'); act('Notifications', 'alert', 'notifications');
+  act('Volume −', 'vol', 'vol_down'); act('Volume +', 'vol', 'vol_up'); act('Mute', 'vol', 'mute'); act('Power', 'power', 'power');
+  act('Screenshot', 'camera', 'screenshot'); act('Play / pause', 'play', 'play_pause'); act('Previous', 'back', 'previous'); act('Next', 'restart', 'next');
+  const inp = card.querySelector('input'), send = async () => { const t = inp.value; if (!t) return; try { await invoke('phone_do', { serial: ph.adb, action: 'text', arg: t }); inp.value = ''; } catch (e) { toast(nice(e), 6000); } };
+  card.querySelector('.ptype button').onclick = send; inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+  for (const x of card.querySelectorAll('[data-a]')) x.onclick = async () => { try { await invoke('phone_do', { serial: ph.adb, action: x.dataset.a }); } catch (e) { toast(nice(e), 6000); } };
+}
+$('p-back').onclick = () => show('list');
+$('p-link').onclick = () => $('linkbtn').click();

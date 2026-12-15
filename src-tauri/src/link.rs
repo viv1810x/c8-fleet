@@ -243,7 +243,7 @@ pub fn set_phone_adb(sh: State<Link>, token: String, serial: String) {
 }
 
 fn adb_bin() -> String {
-    "/usr/bin/adb".to_string() // the system adb server; never the bundled one, and never kill-server
+    crate::phone::adb_path() // the system adb server if there is one, and never kill-server
 }
 
 fn run(cmd: &mut Command) -> Result<String, String> {
@@ -299,7 +299,7 @@ pub fn mirror(serial: String) -> Result<(), String> {
     let bin = if std::path::Path::new(&local).exists() { local } else { "scrcpy".to_string() };
     let server = format!("{home}/.local/opt/scrcpy/scrcpy-server");
     let mut c = Command::new(bin);
-    c.args(["-s", &serial, "--window-title", "Phone"]).env("ADB", adb_bin());
+    c.args(["-s", &serial, "--window-title", "Phone", "--max-size", "1800"]).env("ADB", adb_bin());
     if std::path::Path::new(&server).exists() {
         c.env("SCRCPY_SERVER_PATH", server);
     }

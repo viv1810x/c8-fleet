@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="app.css">
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+</head><body>
+<div id="list" class="screen">
+  <header><h1>Fleet</h1><div class="hb"><button id="linkbtn" class="icon alt">⇄</button><button id="add" class="icon">+</button></div></header>
+  <div id="cards"></div>
+  <p id="empty" class="dim" hidden>No machines yet. Tap + to add one.</p>
+</div>
+
+<div id="edit" class="screen" hidden>
+  <header><button id="e-cancel" class="link">Cancel</button><h2 id="e-title">Device</h2><button id="e-save" class="link bold">Save</button></header>
+  <form id="form" autocomplete="off">
+    <label>Name<input name="name" placeholder="Plex server"></label>
+    <label>Address<input name="host" placeholder="192.168.1.10 or hostname" autocapitalize="none" autocorrect="off"></label>
+    <label>Type<select name="kind"><option>Linux</option><option>Server</option><option>Windows</option><option>Mac</option><option>Other</option></select></label>
+    <h3>SSH terminal</h3>
+    <label class="row"><input type="checkbox" name="ssh"> Enable SSH</label>
+    <div id="ssh-fields">
+      <label>Port<input name="sshPort" inputmode="numeric" placeholder="22"></label>
+      <label>Username<input name="user" autocapitalize="none" autocorrect="off"></label>
+      <label>Password (or key passphrase)<input name="pass" type="password"></label>
+      <label>Private key (optional, paste PEM or OpenSSH)<textarea name="key" rows="3" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>
+    </div>
+    <h3>Remote control</h3>
+    <label>Link to open<input name="ctrlUrl" placeholder="https://… (Guacamole, web UI) or vnc://host:5900 or rdp://host" autocapitalize="none" autocorrect="off"></label>
+    <p class="hint dim">http/https opens in your browser. vnc:// and rdp:// open your VNC or RDP app (for example bVNC or RD Client).</p>
+    <h3>Extras</h3>
+    <label>MAC address for Wake-on-LAN<input name="mac" placeholder="AA:BB:CC:DD:EE:FF" autocapitalize="characters"></label>
+    <label>Port for the online check (blank = SSH port)<input name="statusPort" inputmode="numeric"></label>
+    <button type="button" id="e-delete" class="danger">Delete this machine</button>
+  </form>
+</div>
+
+<div id="term" class="screen" hidden>
+  <header><button id="t-back" class="link">‹ Back</button><h2 id="t-title"></h2><span id="t-state" class="dim">…</span></header>
+  <div id="xt"></div>
+  <div id="keys">
+    <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button id="ctrl">Ctrl</button>
+    <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
+    <button data-s="|">|</button><button data-s="~">~</button><button data-s="/">/</button><button data-s="-">-</button>
+    <button data-k="pgup">PgUp</button><button data-k="pgdn">PgDn</button><button data-k="home">Home</button><button data-k="end">End</button>
+    <button data-c="c">^C</button><button data-c="d">^D</button><button data-c="z">^Z</button>
+    <button id="kbd">⌨</button>
+  </div>
+</div>
+
+<div id="link" class="screen" hidden>
+  <header><button id="l-back" class="link">‹ Back</button><h2 id="l-title">Link</h2><span></span></header>
+  <div id="l-body"></div>
+</div>
+
+<div id="sheet" hidden><div class="panel" id="panel"></div></div>
+<div id="toast" hidden></div>
+<script src="app.js"></script>
+</body></html>

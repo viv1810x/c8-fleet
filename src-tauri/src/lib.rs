@@ -1,0 +1,333 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use russh::client::{self, Handler};
+use russh::keys::{self, ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::ChannelMsg;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    net::UdpSocket,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
+use tokio::{net::TcpStream, sync::mpsc};
+
+mod link;
+
+// ---------- devices ----------
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Device {
+    id: String,
+    name: String,
+    host: String,
+    kind: String,
+    ssh: bool,
+    ssh_port: u16,
+    user: String,
+    pass: String,
+    key: String,
+    host_key: String,
+    ctrl_url: String,
+    mac: String,
+    status_port: u16,
+}
+
+struct AppState {
+    file: PathBuf,
+    lock: Mutex<()>,
+    sessions: Mutex<HashMap<String, mpsc::UnboundedSender<Cmd>>>,
+}
+
+impl AppState {
+    fn read(&self) -> Vec<Device> {
+        std::fs::read_to_string(&self.file)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+    fn write(&self, list: &[Device]) -> Result<(), String> {
+        let s = serde_json::to_string(list).map_err(|e| e.to_string())?;
+        std::fs::write(&self.file, s).map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+fn list_devices(st: State<AppState>) -> Vec<Device> {
+    let _g = st.lock.lock().unwrap();
+    st.read()
+}
+
+#[tauri::command]
+fn save_device(st: State<AppState>, mut device: Device) -> Result<(), String> {
+    let _g = st.lock.lock().unwrap();
+    let mut list = st.read();
+    if device.id.is_empty() {
+        device.id = uuid::Uuid::new_v4().to_string();
+    }
+    if device.ssh_port == 0 {
+        device.ssh_port = 22;
+    }
+    match list.iter_mut().find(|d| d.id == device.id) {
+        Some(old) => {
+            // changing the address means the old host key no longer applies
+            if old.host != device.host || old.ssh_port != device.ssh_port {
+                device.host_key.clear();
+            } else {
+                device.host_key = old.host_key.clone();
+            }
+            *old = device;
+        }
+        None => list.push(device),
+    }
+    st.write(&list)
+}
+
+#[tauri::command]
+fn delete_device(st: State<AppState>, id: String) -> Result<(), String> {
+    let _g = st.lock.lock().unwrap();
+    let mut list = st.read();
+    list.retain(|d| d.id != id);
+    st.write(&list)
+}
+
+#[tauri::command]
+async fn check_port(host: String, port: u16) -> bool {
+    let fut = TcpStream::connect((host.as_str(), port));
+    matches!(tokio::time::timeout(Duration::from_millis(2000), fut).await, Ok(Ok(_)))
+}
+
+#[tauri::command]
+fn wake(mac: String) -> Result<(), String> {
+    let parts: Vec<&str> = mac.trim().split(|c| c == ':' || c == '-').collect();
+    if parts.len() != 6 {
+        return Err("MAC address must look like AA:BB:CC:DD:EE:FF".into());
+    }
+    let mut m = [0u8; 6];
+    for (i, p) in parts.iter().enumerate() {
+        m[i] = u8::from_str_radix(p, 16).map_err(|_| "Bad MAC address".to_string())?;
+    }
+    let mut pkt = vec![0xFFu8; 6];
+    for _ in 0..16 {
+        pkt.extend_from_slice(&m);
+    }
+    let s = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    s.set_broadcast(true).map_err(|e| e.to_string())?;
+    for port in [9u16, 7] {
+        s.send_to(&pkt, ("255.255.255.255", port)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Result<(), String> {
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+// ---------- ssh ----------
+
+enum Cmd {
+    Data(Vec<u8>),
+    Resize(u32, u32),
+    Close,
+}
+
+struct Client {
+    known: String,
+    seen: Arc<Mutex<String>>,
+    mismatch: Arc<Mutex<bool>>,
+}
+
+impl Handler for Client {
+    type Error = russh::Error;
+
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let fp = match key {
+            PublicKeyOrCertificate::PublicKey { key, .. } => key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
+            PublicKeyOrCertificate::Certificate(c) => c.public_key().fingerprint(ssh_key::HashAlg::Sha256).to_string(),
+        };
+        *self.seen.lock().unwrap() = fp.clone();
+        if self.known.is_empty() || self.known == fp {
+            Ok(true)
+        } else {
+            *self.mismatch.lock().unwrap() = true;
+            Ok(false)
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+struct Ev {
+    kind: &'static str,
+    data: String,
+}
+
+fn emit(app: &AppHandle, sid: &str, kind: &'static str, data: String) {
+    let _ = app.emit(&format!("ssh-{sid}"), Ev { kind, data });
+}
+
+async fn run_ssh(
+    app: AppHandle,
+    sid: String,
+    dev: Device,
+    cols: u32,
+    rows: u32,
+    mut rx: mpsc::UnboundedReceiver<Cmd>,
+) -> Result<(), String> {
+    let seen = Arc::new(Mutex::new(String::new()));
+    let mismatch = Arc::new(Mutex::new(false));
+    let handler = Client { known: dev.host_key.clone(), seen: seen.clone(), mismatch: mismatch.clone() };
+    let config = Arc::new(client::Config {
+        inactivity_timeout: None,
+        keepalive_interval: Some(Duration::from_secs(20)),
+        ..Default::default()
+    });
+    let port = if dev.ssh_port == 0 { 22 } else { dev.ssh_port };
+    let connect = client::connect(config, (dev.host.as_str(), port), handler);
+    let mut session = match tokio::time::timeout(Duration::from_secs(10), connect).await {
+        Err(_) => return Err("Connection timed out".into()),
+        Ok(Err(e)) => {
+            return Err(if *mismatch.lock().unwrap() {
+                "The host key CHANGED since the last connection. Edit the device and save it to trust the new key, but only if you expected this.".into()
+            } else {
+                format!("Connection failed: {e}")
+            })
+        }
+        Ok(Ok(s)) => s,
+    };
+
+    // trust on first use
+    if dev.host_key.is_empty() {
+        let fp = seen.lock().unwrap().clone();
+        let st = app.state::<AppState>();
+        let _g = st.lock.lock().unwrap();
+        let mut list = st.read();
+        if let Some(d) = list.iter_mut().find(|d| d.id == dev.id) {
+            d.host_key = fp.clone();
+            let _ = st.write(&list);
+        }
+        drop(_g);
+        emit(&app, &sid, "info", format!("Trusted new host key {fp}"));
+    }
+
+    let mut authed = false;
+    if !dev.key.trim().is_empty() {
+        let pass = if dev.pass.is_empty() { None } else { Some(dev.pass.as_str()) };
+        let key = keys::decode_secret_key(&dev.key, pass).map_err(|e| format!("Bad private key: {e}"))?;
+        let hash = session.best_supported_rsa_hash().await.ok().flatten().flatten();
+        let r = session
+            .authenticate_publickey(&dev.user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
+            .await
+            .map_err(|e| e.to_string())?;
+        authed = r.success();
+    }
+    if !authed && !dev.pass.is_empty() {
+        let r = session.authenticate_password(&dev.user, &dev.pass).await.map_err(|e| e.to_string())?;
+        authed = r.success();
+    }
+    if !authed {
+        return Err("Login refused (check the username, password or key)".into());
+    }
+
+    let mut ch = session.channel_open_session().await.map_err(|e| e.to_string())?;
+    ch.request_pty(true, "xterm-256color", cols, rows, 0, 0, &[]).await.map_err(|e| e.to_string())?;
+    ch.request_shell(true).await.map_err(|e| e.to_string())?;
+
+    loop {
+        tokio::select! {
+            msg = ch.wait() => match msg {
+                Some(ChannelMsg::Data { data }) => emit(&app, &sid, "data", B64.encode(&data[..])),
+                Some(ChannelMsg::ExtendedData { data, .. }) => emit(&app, &sid, "data", B64.encode(&data[..])),
+                Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => break,
+                _ => {}
+            },
+            cmd = rx.recv() => match cmd {
+                Some(Cmd::Data(d)) => { ch.data(&d[..]).await.map_err(|e| e.to_string())?; }
+                Some(Cmd::Resize(c, r)) => { let _ = ch.window_change(c, r, 0, 0).await; }
+                Some(Cmd::Close) | None => break,
+            }
+        }
+    }
+    let _ = ch.close().await;
+    let _ = session.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+    Ok(())
+}
+
+#[tauri::command]
+fn ssh_open(app: AppHandle, st: State<AppState>, id: String, cols: u32, rows: u32) -> Result<String, String> {
+    let dev = {
+        let _g = st.lock.lock().unwrap();
+        st.read().into_iter().find(|d| d.id == id).ok_or("Unknown device")?
+    };
+    let sid = uuid::Uuid::new_v4().to_string();
+    let (tx, rx) = mpsc::unbounded_channel();
+    st.sessions.lock().unwrap().insert(sid.clone(), tx);
+    let (app2, sid2) = (app.clone(), sid.clone());
+    tauri::async_runtime::spawn(async move {
+        let res = run_ssh(app2.clone(), sid2.clone(), dev, cols, rows, rx).await;
+        app2.state::<AppState>().sessions.lock().unwrap().remove(&sid2);
+        match res {
+            Ok(()) => emit(&app2, &sid2, "close", String::new()),
+            Err(e) => emit(&app2, &sid2, "error", e),
+        }
+    });
+    Ok(sid)
+}
+
+fn send(st: &State<AppState>, sid: &str, c: Cmd) {
+    if let Some(tx) = st.sessions.lock().unwrap().get(sid) {
+        let _ = tx.send(c);
+    }
+}
+
+#[tauri::command]
+fn ssh_input(st: State<AppState>, sid: String, data: String) {
+    send(&st, &sid, Cmd::Data(data.into_bytes()));
+}
+
+#[tauri::command]
+fn ssh_resize(st: State<AppState>, sid: String, cols: u32, rows: u32) {
+    send(&st, &sid, Cmd::Resize(cols, rows));
+}
+
+#[tauri::command]
+fn ssh_close(st: State<AppState>, sid: String) {
+    send(&st, &sid, Cmd::Close);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let b = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let b = b.plugin(tauri_plugin_barcode_scanner::init());
+    b
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let shared: link::Link = Arc::new(link::Shared::new(dir.clone()));
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                let s2 = shared.clone();
+                std::thread::spawn(move || link::serve(s2));
+            }
+            app.manage(shared);
+            app.manage(AppState {
+                file: dir.join("devices.json"),
+                lock: Mutex::new(()),
+                sessions: Mutex::new(HashMap::new()),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_devices, save_device, delete_device, check_port, wake, open_url,
+            ssh_open, ssh_input, ssh_resize, ssh_close,
+            link::is_desktop, link::pairing_info, link::new_code, link::forget_phone, link::send_to_phone,
+            link::set_phone_adb, link::adb_setup, link::adb_connect, link::mirror,
+            link::pair_with, link::desktop_link, link::unpair_desktop, link::inbox_poll, link::desktop_devices
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Fleet");
+}

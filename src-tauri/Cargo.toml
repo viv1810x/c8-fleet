@@ -1,0 +1,32 @@
+[package]
+name = "fleet"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "fleet_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+russh = "0.66"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+tiny_http = "0.12"
+ureq = { version = "2", default-features = false }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-barcode-scanner = "2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

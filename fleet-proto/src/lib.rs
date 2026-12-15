@@ -301,6 +301,15 @@ pub fn default_relay() -> Option<String> {
 }
 
 /// Where this key's agent meets apps on the relay: a hash of the key, so only key holders can find it.
+/// Tells the computer app which paired phone is connecting (so it can pick that phone's key). Not secret.
+pub fn phone_id(key: &Key) -> String {
+    use blake2::{Blake2s256, Digest};
+    let mut h = Blake2s256::new();
+    h.update(b"fleet-phone-id-v1");
+    h.update(key);
+    h.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn relay_id(key: &Key) -> String {
     use blake2::{Blake2s256, Digest};
     let mut h = Blake2s256::new();

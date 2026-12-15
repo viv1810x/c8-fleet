@@ -22,6 +22,15 @@ class MainActivity : TauriActivity() {
     FleetWidgets.refreshAsync(this)
   }
 
+  // the Android "start recording or casting?" answer arrives here; allowed means start sharing this screen
+  @Suppress("DEPRECATION")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == 9 && resultCode == RESULT_OK && data != null) {
+      startForegroundService(Intent(this, ShareService::class.java).putExtra("rc", resultCode).putExtra("data", data))
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
@@ -109,6 +118,39 @@ class MainActivity : TauriActivity() {
     fun setMirror(on: Boolean) {
       c.getSharedPreferences("fleet_native", Context.MODE_PRIVATE).edit().putBoolean("mirror", on).apply()
     }
+
+    @JavascriptInterface
+    fun deviceName(): String = (Build.MODEL ?: "Phone").trim()
+
+    @JavascriptInterface
+    fun accessOn(): Boolean = FleetAccess.inst != null
+
+    @JavascriptInterface
+    fun openAccessSettings() {
+      c.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    @JavascriptInterface
+    fun openAppInfo() {
+      c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    @JavascriptInterface
+    fun shareActive(): Boolean = ShareService.active
+
+    // asks Android "start recording or casting with Fleet?"; the answer is handled in MainActivity.onActivityResult
+    @JavascriptInterface
+    fun shareStart() {
+      val a = c as? MainActivity ?: return
+      a.runOnUiThread {
+        val mpm = a.getSystemService(android.media.projection.MediaProjectionManager::class.java)
+        @Suppress("DEPRECATION")
+        a.startActivityForResult(mpm.createScreenCaptureIntent(), 9)
+      }
+    }
+
+    @JavascriptInterface
+    fun shareStop() { c.startService(Intent(c, ShareService::class.java).setAction("stop")) }
 
     @JavascriptInterface
     fun mirrorOn(): Boolean = c.getSharedPreferences("fleet_native", Context.MODE_PRIVATE).getBoolean("mirror", true)

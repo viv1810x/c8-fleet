@@ -2,4 +2,5 @@
 <resources>
     <string name="fw_list_desc">Your machines with live status. Tap Wake to start a sleeping PC.</string>
     <string name="fw_summary_desc">How many of your machines are online.</string>
+    <string name="fleet_access_desc">Lets the computer you paired with Fleet tap, swipe and type on this phone while it is showing your screen. Nothing is controlled unless you started screen sharing.</string>
 </resources>

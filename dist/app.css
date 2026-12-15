@@ -387,3 +387,16 @@ header.bar .tb{white-space:nowrap}
 @media (orientation:landscape){
   body:not(.desktop) #viewer.fk #v-panel{position:absolute;left:0;right:0;bottom:0;width:auto;height:62%;background:#000e;padding:8px 10px calc(8px + env(safe-area-inset-bottom));z-index:6}
 }
+
+/* phones pane */
+#p-body.wide{max-width:1040px}
+.prow{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}.prow .btn{width:auto;padding:11px 16px}
+.pv{display:flex;gap:22px;align-items:flex-start;flex-wrap:wrap}
+.pv-main{position:relative;flex:none}
+#pv-c{display:block;height:min(74vh,800px);width:auto;max-width:100%;background:#000;border-radius:22px;border:6px solid #23262f;box-shadow:0 20px 50px #0008;cursor:pointer;outline:none;touch-action:none}
+#pv-c:focus{border-color:var(--acc)}
+.pv-wait{position:absolute;inset:6px;border-radius:16px;background:#000d;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:22px;color:var(--tx)}
+.pv-wait[hidden]{display:none}.pv-wait h3{margin:0 0 8px}.pv-wait p,.pv-wait ol{color:var(--tx2);font-size:14px;text-align:left;margin:0 0 10px}.pv-wait ol{padding-left:18px}.pv-wait li{margin:6px 0}
+.pv-wait .spin{width:30px;height:30px;border:3px solid var(--s3);border-top-color:var(--acc);border-radius:50%;margin:0 auto 14px;animation:sp .9s linear infinite}
+.pv-side{flex:1;min-width:280px;max-width:420px}
+ol.how{margin:8px 0;padding-left:20px}ol.how li{margin:5px 0}

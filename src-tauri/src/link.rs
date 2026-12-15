@@ -18,7 +18,8 @@ pub struct Phone {
     pub token: String,
     pub name: String,
     pub ip: String,
-    pub adb: String, // adb serial, ip:port
+    pub adb: String, // adb serial, ip:port (older versions; screen sharing no longer needs it)
+    pub key: String, // encryption key for this phone's screen-sharing link
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -29,6 +30,7 @@ pub struct Desktop {
     pub hosts: Vec<String>, // every address the computer showed (LAN, Tailscale…), tried in order
     pub port: u16,
     pub token: String,
+    pub key: String, // encryption key for the screen-sharing link, given when pairing
 }
 
 pub struct Shared {
@@ -131,17 +133,20 @@ pub fn serve(sh: Link) {
             } else {
                 *c = (rand_code(), 0); // single use
                 drop(c);
-                let phone = Phone {
-                    token: rand_token(),
-                    name: j["name"].as_str().unwrap_or("Phone").to_string(),
-                    ip: j["ip"].as_str().unwrap_or("").to_string(),
-                    adb: String::new(),
-                };
+                let mut kb = [0u8; 32];
+                kb[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+                kb[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+                let pkey = fleet_proto::key_to_string(&kb);
+                let mut pname: String = j["name"].as_str().unwrap_or("Phone").chars().take(40).collect();
+                if pname.trim().is_empty() {
+                    pname = "Phone".into();
+                }
+                let phone = Phone { token: rand_token(), name: pname, ip: j["ip"].as_str().unwrap_or("").to_string(), adb: String::new(), key: pkey.clone() };
                 let token = phone.token.clone();
                 sh.phones.lock().unwrap().push(phone);
                 sh.save_phones();
-                let name = std::env::var("HOSTNAME").unwrap_or_else(|_| "Computer".into());
-                reply(req, 200, json!({"token": token, "name": name}));
+                let name = std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| std::env::var("HOSTNAME").unwrap_or_else(|_| "Computer".into()));
+                reply(req, 200, json!({"token": token, "name": name, "key": pkey}));
             }
             continue;
         }
@@ -410,6 +415,9 @@ fn my_ip() -> String {
 fn desk_file(sh: &Shared) -> PathBuf {
     sh.dir.join("desktop.json")
 }
+pub fn read_desk_pub(sh: &Shared) -> Option<Desktop> {
+    read_desk(sh)
+}
 fn read_desk(sh: &Shared) -> Option<Desktop> {
     std::fs::read_to_string(desk_file(sh)).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
@@ -419,11 +427,11 @@ fn agent() -> ureq::Agent {
 }
 
 #[tauri::command]
-pub async fn pair_with(sh: State<'_, Link>, hosts: Vec<String>, port: Option<u16>, code: String) -> Result<String, String> {
+pub async fn pair_with(sh: State<'_, Link>, hosts: Vec<String>, port: Option<u16>, code: String, name: Option<String>) -> Result<String, String> {
     let sh = sh.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let port = port.unwrap_or(PORT);
-        let name = "Phone".to_string();
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Phone".to_string());
         let body = json!({"code": code, "name": name, "ip": my_ip()}).to_string();
         let mut last = "No address given".to_string();
         let mut found: Option<(String, Value)> = None;
@@ -449,6 +457,7 @@ pub async fn pair_with(sh: State<'_, Link>, hosts: Vec<String>, port: Option<u16
             hosts,
             port,
             token: v["token"].as_str().ok_or("Bad reply")?.to_string(),
+            key: v["key"].as_str().unwrap_or("").to_string(),
         };
         std::fs::write(desk_file(&sh), serde_json::to_string(&d).unwrap()).map_err(|e| e.to_string())?;
         Ok(d.name)
@@ -461,6 +470,7 @@ pub async fn pair_with(sh: State<'_, Link>, hosts: Vec<String>, port: Option<u16
 pub fn desktop_link(sh: State<Link>) -> Option<Desktop> {
     read_desk(&sh).map(|mut d| {
         d.token.clear();
+        d.key.clear();
         d
     })
 }

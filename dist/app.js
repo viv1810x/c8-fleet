@@ -455,8 +455,24 @@ function startShare() {
   const N = window.FleetNative; if (!N || !N.shareStart) return toast('This works in the Android app.');
   invoke('phone_share_run', { dir: N.filesPath ? N.filesPath() : null }).then(() => toast('Screen sharing ended', 2500, '')).catch((e) => toast(nice(e), 7000));
   N.shareStart();
-  if (!N.accessOn()) toast('Showing the screen. To let the computer also touch this phone, turn on Touch control in Fleet › Computer.', 8000, '');
+  if (!N.accessOn()) askControl();
 }
+function askControl() {
+  const N = window.FleetNative; if (!N || !N.accessOn || N.accessOn()) return;
+  sheet('Let your computer control this phone?', [['Turn on control', () => N.openAccessSettings()], ['Just watch', () => {}]],
+    'Settings opens. Tap Installed apps, then Fleet, switch on “Use Fleet” and tap Allow. You only do this once.');
+}
+// back from Settings with control on: say so
+let accWas = null;
+function watchAccess() {
+  const N = window.FleetNative; if (!N || !N.accessOn) return;
+  const on = N.accessOn();
+  if (accWas === false && on) { toast('Touch control is on. Your computer can control this phone.', 4000, ''); if (!$('link').hidden) renderLink(); }
+  accWas = on;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) watchAccess(); });
+window.addEventListener('focus', watchAccess);
+setTimeout(watchAccess, 500);
 function shareBox() {
   const N = window.FleetNative; if (!N || !N.shareStart) return;
   const act = N.shareActive(), acc = N.accessOn();
@@ -469,8 +485,8 @@ function shareBox() {
   const c = box('<b>Touch control: ' + (acc ? 'on' : 'off') + '</b>');
   if (acc) c.insertAdjacentHTML('beforeend', '<p>The computer can tap, swipe, type and press Back, Home and Recents on this phone while you are sharing.</p>');
   else {
-    c.insertAdjacentHTML('beforeend', '<p>Optional. Without it the computer can only watch. To turn it on once:</p><ol class="how"><li>Tap <b>Open accessibility settings</b>.</li><li>Open <b>Installed apps</b> (or <b>Downloaded apps</b>) and tap <b>Fleet</b>.</li><li>Switch <b>Use Fleet</b> on and tap <b>Allow</b>.</li></ol><p>If the switch is greyed out: tap <b>Open Fleet app info</b>, tap the ⋮ menu at the top right, choose <b>Allow restricted settings</b>, then try again.</p>');
-    btn(c, 'Open accessibility settings', () => N.openAccessSettings(), 'pri');
+    c.insertAdjacentHTML('beforeend', '<p>Optional. Without it the computer can only watch. Tap the button, open <b>Installed apps</b> then <b>Fleet</b>, switch on <b>Use Fleet</b> and tap <b>Allow</b>. You only do it once.</p><p class="small">If the switch is greyed out (Fleet installed outside Google Play): tap <b>Open Fleet app info</b>, then the ⋮ menu at the top right, then <b>Allow restricted settings</b>, and try again.</p>');
+    btn(c, 'Turn on control', () => N.openAccessSettings(), 'pri');
     btn(c, 'Open Fleet app info', () => N.openAppInfo());
   }
 }
@@ -1157,7 +1173,7 @@ async function openPhoneScreen(ph) {
     const off = $('pv-off'); if (off) { off.hidden = st.screenOn !== false; const w = $('pv-wake'); if (w) w.onclick = (e) => { e.preventDefault(); send('wake'); }; }
     const acc = $('pv-acc'); if (!acc) return;
     acc.hidden = st.access !== false;
-    if (st.access === false) acc.innerHTML = '<b>Watching only: touch control is off on the phone</b><p>To tap and type from here, turn it on once on the phone: open <b>Fleet › Computer › Touch control</b> and follow the steps (Settings › Accessibility › Installed apps › Fleet › Use Fleet).</p>';
+    if (st.access === false) acc.innerHTML = '<b>Watching only: control is off on the phone</b><p>Click or type on the picture and the phone shows a notification. Tap it, then Installed apps › Fleet › Use Fleet. You only do this once per phone.</p>';
   };
   applyState((await up() || {}).info);
   me.onEvent = (p) => { if (p.token !== ph.token) return; if (p.name === 'state') applyState(p.data); else if (p.name === 'log' && p.data) { me.log = p.data.m; const l = wait.querySelector('.pv-log'); if (l && !wait.hidden) l.textContent = p.data.m; } };

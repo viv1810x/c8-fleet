@@ -13,6 +13,21 @@ import android.view.accessibility.AccessibilityNodeInfo
  * Android only allows this through an accessibility service, which the user switches on once in Settings.
  * It does nothing unless a computer is connected through screen sharing.
  */
+/** Opens Android's Accessibility list with Fleet highlighted where the Settings app supports it (apps may not open Fleet's own page directly). */
+fun openFleetAccess(c: android.content.Context) {
+  val comp = android.content.ComponentName(c, FleetAccess::class.java).flattenToString()
+  val args = android.os.Bundle().apply { putString("preference_key", comp) }
+  val tries = listOf(
+    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+      .putExtra(":settings:fragment_args_key", comp)
+      .putExtra(":settings:show_fragment_args", args),
+    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS),
+  )
+  for (i in tries) {
+    try { c.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Exception) {}
+  }
+}
+
 class FleetAccess : AccessibilityService() {
   companion object {
     @Volatile var inst: FleetAccess? = null

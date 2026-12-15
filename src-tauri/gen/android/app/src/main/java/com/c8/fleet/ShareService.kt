@@ -269,8 +269,25 @@ class ShareService : Service() {
     act(m, p)
   }
 
+  private var lastNag = 0L
+  private fun nagForControl() {
+    val now = SystemClock.uptimeMillis()
+    if (now - lastNag < 30000) return
+    lastNag = now
+    try { event("log", JSONObject().put("m", "Touch control is off on the phone")) } catch (e: Exception) {}
+    val nm = getSystemService(NotificationManager::class.java)
+    nm.createNotificationChannel(NotificationChannel("fleet_ctl", "Turn on control", NotificationManager.IMPORTANCE_HIGH))
+    val open = PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).setAction("fleet.control").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    nm.notify(42, Notification.Builder(this, "fleet_ctl")
+      .setContentTitle("Your computer wants to control this phone")
+      .setContentText("Tap here, then switch on Fleet to allow it")
+      .setSmallIcon(applicationInfo.icon).setAutoCancel(true).setContentIntent(open).build())
+    main.post { Toast.makeText(applicationContext, "Turn on touch control for Fleet to let the computer control this phone", Toast.LENGTH_LONG).show() }
+  }
+
   private fun act(m: String, p: JSONObject) {
     val a = FleetAccess.inst
+    if (a == null && m.startsWith("in.") && m != "in.none") { nagForControl(); return }
     fun px(k: String) = (p.optDouble(k, 0.5).coerceIn(0.0, 1.0) * sw).toFloat()
     fun py(k: String) = (p.optDouble(k, 0.5).coerceIn(0.0, 1.0) * sh).toFloat()
     when (m) {

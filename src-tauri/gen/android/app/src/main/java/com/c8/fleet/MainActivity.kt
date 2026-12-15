@@ -31,9 +31,15 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (intent.action == "fleet.control") openFleetAccess(this)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    if (intent?.action == "fleet.control") openFleetAccess(this)
     askLocalNetwork()
   }
 
@@ -127,7 +133,7 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun openAccessSettings() {
-      c.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      openFleetAccess(c)
     }
 
     @JavascriptInterface

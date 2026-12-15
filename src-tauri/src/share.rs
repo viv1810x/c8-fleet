@@ -90,7 +90,7 @@ async fn handle(app: AppHandle, link: Link, mut sock: TcpStream) {
                 let _ = app.emit("phone-event", json!({"token": token, "name": name, "data": data}));
             }
             Ok(_) => {}
-            Err(_) => break,
+            Err(e) => { eprintln!("fleet: phone link ended on the computer: {e}"); break }
         }
     }
     let mut g = sessions().lock().unwrap();
@@ -253,26 +253,26 @@ async fn phone_share_inner(sh: Link, dir: Option<std::path::PathBuf>) -> Result<
     loop {
         tokio::select! {
             r = frx.changed() => {
-                if r.is_err() { break; }
+                if r.is_err() { eprintln!("fleet: capture closed"); break; }
                 let f = frx.borrow_and_update().clone();
                 if let Some((w, h, jpeg)) = f {
-                    if tx.send(&Msg::Frame { mon: 0, w, h, jpeg }).await.is_err() { break; }
+                    if tx.send(&Msg::Frame { mon: 0, w, h, jpeg }).await.is_err() { eprintln!("fleet: could not send a picture to the computer"); break; }
                 }
             }
             Some((n, d)) = erx.recv() => {
-                if tx.send(&Msg::Event { name: n, data: d }).await.is_err() { break; }
+                if tx.send(&Msg::Event { name: n, data: d }).await.is_err() { eprintln!("fleet: could not send an event to the computer"); break; }
             }
             m = rx.recv() => match m {
                 Ok(Msg::Req { method, params, .. }) => {
                     let body = json!({"m": method, "p": params}).to_string();
                     let mut buf = (body.len() as u32).to_be_bytes().to_vec();
                     buf.extend_from_slice(body.as_bytes());
-                    if kw.write_all(&buf).await.is_err() { break; }
+                    if kw.write_all(&buf).await.is_err() { eprintln!("fleet: capture service gone"); break; }
                 }
                 Ok(_) => {}
-                Err(_) => break,
+                Err(e) => { eprintln!("fleet: computer closed the link: {e}"); break }
             },
-            _ = &mut reader => break,
+            _ = &mut reader => { eprintln!("fleet: capture service closed"); break }
         }
     }
     let stop = json!({"m": "stop"}).to_string();

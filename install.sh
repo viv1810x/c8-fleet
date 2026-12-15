@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Fleet installer for Linux (x86_64).
 #
-#   Personal computer (app + fleet-qr):
+#   Personal computer (app + Fleet Agent):
 #     gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash
-#   Server (only fleet-qr, no screen or desktop libraries needed):
+#   Server (only Fleet Agent, no desktop libraries needed):
 #     gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server
 #
-# Options: --server  install only fleet-qr      --version vX.Y.Z  pick a release
+# Options: --server  install only Fleet Agent     --version vX.Y.Z  pick a release
 #          --uninstall  remove everything this script installed
 # The repo is private, so this needs the GitHub CLI logged in (gh auth login),
 # or a GITHUB_TOKEN with read access to the repo.
@@ -33,7 +33,8 @@ if [ "$(id -u)" = 0 ]; then BIN=/usr/local/bin; APPS=/usr/share/applications; IC
 else BIN="$HOME/.local/bin"; APPS="$HOME/.local/share/applications"; ICONS="$HOME/.local/share/icons/hicolor/512x512/apps"; fi
 
 if [ "$UNINSTALL" = 1 ]; then
-  rm -f "$BIN/fleet" "$BIN/fleet-qr" "$APPS/fleet.desktop" "$ICONS/fleet.png"
+  [ "$(id -u)" = 0 ] || { command -v systemctl >/dev/null 2>&1 && "$BIN/fleet-agent" uninstall-service 2>/dev/null || true; }
+  rm -f "$BIN/fleet" "$BIN/fleet-qr" "$BIN/fleet-agent" "$APPS/fleet.desktop" "$ICONS/fleet.png"
   say "Fleet removed. Your saved machines are kept in ~/.local/share/com.c8.fleet"
   exit 0
 fi
@@ -62,7 +63,8 @@ tar -xzf "$TMP/$ASSET" -C "$TMP"
 D="$TMP/fleet-linux-x86_64"
 mkdir -p "$BIN"
 
-install -m 755 "$D/fleet-qr" "$BIN/fleet-qr"
+install -m 755 "$D/fleet-agent" "$BIN/fleet-agent"
+ln -sf fleet-agent "$BIN/fleet-qr"
 if [ "$MODE" = full ]; then
   mkdir -p "$APPS" "$ICONS"
   install -m 755 "$D/fleet" "$BIN/fleet"
@@ -83,6 +85,15 @@ if [ "$MODE" = full ]; then
 fi
 
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "Add $BIN to your PATH:  echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.bashrc" ;; esac
+AGENT_ON=0
+if [ "$(id -u)" != 0 ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  if "$BIN/fleet-agent" install-service; then AGENT_ON=1; fi
+fi
 say "Installed."
 if [ "$MODE" = full ]; then echo "  Start the app:        fleet   (or find Fleet in your app menu)"; fi
+if [ "$AGENT_ON" = 1 ]; then
+  echo "  Fleet Agent is running (screen, power, sound, files)."
+else
+  echo "  Start Fleet Agent:    fleet-agent run   (or: fleet-agent install-service to run it at login)"
+fi
 echo "  Add this machine:     fleet-qr   (then scan the code with Fleet on your phone)"

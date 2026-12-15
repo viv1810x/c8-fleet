@@ -71,7 +71,7 @@ impl Shared {
             list.into_iter()
                 .map(|mut d| {
                     if let Some(o) = d.as_object_mut() {
-                        for k in ["pass", "key", "hostKey"] {
+                        for k in ["pass", "key", "hostKey", "agentKey"] {
                             o.remove(k);
                         }
                     }

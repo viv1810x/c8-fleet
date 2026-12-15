@@ -12,6 +12,20 @@
 #   public *;
 #}
 
+# The QR scanner (ML Kit) finds its components by reflection. Without these rules R8 strips their
+# constructors and the app crashes as soon as the camera opens (NoSuchMethodException ...Registrar.<init>).
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
+-keep class * implements com.google.mlkit.common.sdkinternal.ComponentRegistrar { <init>(); }
+-dontwarn com.google.mlkit.**
+
+# Methods the web page calls on window.FleetNative
+-keepattributes *Annotation*
+-keepclassmembers class com.c8.fleet.MainActivity$Native {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # Uncomment this to preserve the line number information for
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable

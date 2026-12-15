@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::{net::TcpStream, sync::mpsc};
 
+mod agent;
 mod link;
 
 // ---------- devices ----------
@@ -35,6 +36,8 @@ struct Device {
     ctrl_url: String,
     mac: String,
     status_port: u16,
+    agent_port: u16,
+    agent_key: String,
 }
 
 struct AppState {
@@ -83,6 +86,16 @@ fn save_device(st: State<AppState>, mut device: Device) -> Result<(), String> {
             *old = device;
         }
         None => list.push(device),
+    }
+    st.write(&list)
+}
+
+#[tauri::command]
+fn forget_host_key(st: State<AppState>, id: String) -> Result<(), String> {
+    let _g = st.lock.lock().unwrap();
+    let mut list = st.read();
+    if let Some(d) = list.iter_mut().find(|d| d.id == id) {
+        d.host_key.clear();
     }
     st.write(&list)
 }
@@ -189,12 +202,12 @@ async fn run_ssh(
     let port = if dev.ssh_port == 0 { 22 } else { dev.ssh_port };
     let connect = client::connect(config, (dev.host.as_str(), port), handler);
     let mut session = match tokio::time::timeout(Duration::from_secs(10), connect).await {
-        Err(_) => return Err("Connection timed out".into()),
+        Err(_) => return Err("TIMEOUT".into()),
         Ok(Err(e)) => {
             return Err(if *mismatch.lock().unwrap() {
-                "The host key CHANGED since the last connection. Edit the device and save it to trust the new key, but only if you expected this.".into()
+                "HOSTKEY".into()
             } else {
-                format!("Connection failed: {e}")
+                format!("CONNECT:{e}")
             })
         }
         Ok(Ok(s)) => s,
@@ -230,7 +243,7 @@ async fn run_ssh(
         authed = r.success();
     }
     if !authed {
-        return Err("Login refused (check the username, password or key)".into());
+        return Err("AUTH".into());
     }
 
     let mut ch = session.channel_open_session().await.map_err(|e| e.to_string())?;
@@ -258,11 +271,14 @@ async fn run_ssh(
 }
 
 #[tauri::command]
-fn ssh_open(app: AppHandle, st: State<AppState>, id: String, cols: u32, rows: u32) -> Result<String, String> {
-    let dev = {
+fn ssh_open(app: AppHandle, st: State<AppState>, id: String, cols: u32, rows: u32, pass: Option<String>) -> Result<String, String> {
+    let mut dev = {
         let _g = st.lock.lock().unwrap();
         st.read().into_iter().find(|d| d.id == id).ok_or("Unknown device")?
     };
+    if let Some(p) = pass.filter(|p| !p.is_empty()) {
+        dev.pass = p; // typed at connect time, not stored here
+    }
     let sid = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::unbounded_channel();
     st.sessions.lock().unwrap().insert(sid.clone(), tx);
@@ -315,6 +331,7 @@ pub fn run() {
                 std::thread::spawn(move || link::serve(s2));
             }
             app.manage(shared);
+            app.manage(agent::Agents::default());
             app.manage(AppState {
                 file: dir.join("devices.json"),
                 lock: Mutex::new(()),
@@ -323,7 +340,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            list_devices, save_device, delete_device, check_port, wake, open_url,
+            list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::save_chunk, check_port, wake, open_url,
             ssh_open, ssh_input, ssh_resize, ssh_close,
             link::is_desktop, link::pairing_info, link::new_code, link::forget_phone, link::send_to_phone,
             link::set_phone_adb, link::adb_setup, link::adb_connect, link::mirror,

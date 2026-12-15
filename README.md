@@ -1,29 +1,52 @@
 # Fleet
 
 One app for all your computers and servers, on Linux and Android.
-See what is online, open an SSH terminal, wake a sleeping PC, open remote desktop,
-and pair your phone with your computer (notifications, text, screen mirroring).
+See what is online, open an SSH terminal, wake a sleeping PC, and **see and control its screen**,
+power, sound, files and more. Also pairs your phone with your computer (notifications, text, screen mirroring).
 
 Machines live in two tabs: **Personal computers** and **Servers**.
+
+## Fleet Agent (the part that runs on each machine)
+
+Fleet Agent is a small program, written for Fleet, that gives the app everything below. There is no VNC and no other
+remote-desktop app to install. Traffic is encrypted end to end (Noise protocol, ChaCha20-Poly1305) with a key that
+only reaches the phone through the QR code.
+
+| Area | What you can do |
+| --- | --- |
+| Screen | See the desktop live, move the mouse, click, scroll, type, press keys (Ctrl, Alt, arrows, …) |
+| Power | Lock, sleep, restart, shut down (with confirmation) |
+| Sound and media | Volume, mute, play/pause/next/previous for the current player |
+| Brightness | Screen backlight, on machines that have one |
+| Keep awake | Stops sleep and screen blanking until you turn it off |
+| System | Processor, memory, disk, temperature, battery, uptime; list and close programs |
+| Files | Browse, make folders, delete, and download to the phone (Downloads/Fleet) |
+
+The screen needs a Wayland desktop with PipeWire and GStreamer (`gst-launch-1.0` with the `pipewiresrc` and `jpegenc`
+plugins). The desktop asks once whether to allow screen sharing, and remembers the answer.
+Everything else works on any Linux with systemd, including servers.
 
 ## Install on Linux
 
 The repo is private, so the installer uses the GitHub CLI (`gh auth login` once).
 
-Personal computer (the app plus `fleet-qr`):
+Personal computer (the app plus Fleet Agent):
 
 ```
 gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash
 ```
 
-Server (only `fleet-qr`, a small static program, no desktop libraries):
+Server (only Fleet Agent, a small static program, no desktop libraries):
 
 ```
 gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server
 ```
 
+The installer also starts Fleet Agent as a user service that runs at login (and, with lingering enabled, at boot).
+Without systemd, run `fleet-agent run` yourself.
+
 No `gh` on that machine? Use a token instead: `export GITHUB_TOKEN=…` (read access to the repo)
-and run the same installer from a copy of `install.sh`. Or copy `fleet-qr` over with `scp`.
+and run the same installer from a copy of `install.sh`.
 
 Start the app with `fleet`. Remove everything with `install.sh --uninstall`.
 The app needs WebKitGTK 4.1 and GTK 3; the installer tells you the package command if they are missing.
@@ -32,26 +55,39 @@ The app needs WebKitGTK 4.1 and GTK 3; the installer tells you the package comma
 
 Download `fleet-*-android.apk` from the latest release and open it
 (allow installs from this source when Android asks). Updates install over the old version.
+On Android 17 and later, allow "Nearby devices" when asked, so Fleet can reach machines on your network.
 
 ## Add a machine with a QR code
 
 1. On the machine, open a terminal and run `fleet-qr`.
 2. In Fleet on the phone tap **+ → Scan a QR code** and point the camera at the terminal.
-3. The details are filled in. Enter the password (or paste a key) once and tap Save.
+3. The details and the Fleet Agent key are filled in. Tap Save. For a terminal, enter the SSH password once.
 
-`fleet-qr` fills in the name, address, SSH port and user, MAC address (for Wake-on-LAN) and a VNC/RDP link
-when one is running. It picks the **Servers** tab on machines without a desktop. No password is ever put in the code.
+The code carries the name, address, SSH port and user, MAC address (for Wake-on-LAN), and the Fleet Agent key.
+It picks the **Servers** tab on machines without a desktop. No password is ever put in the code.
+Already added a machine before? Scan its new code and Fleet pairs the agent with the existing entry.
 Options: `fleet-qr --help` (for example `--host <tailscale-ip>` to add a machine you reach over Tailscale).
+`fleet-agent reset-key` makes a new key and cuts off every phone that had the old one.
 
 ## Pair phone and computer
 
 Open Fleet on the computer, tap ⇄, and scan the QR code from the phone (⇄ → Scan QR code, or the Scan option under +).
 
+## Commands
+
+```
+fleet-agent run               run in the foreground
+fleet-agent install-service   install and start it as a systemd user service
+fleet-agent uninstall-service stop and remove it
+fleet-agent qr                show the QR code (same as fleet-qr)
+fleet-agent reset-key         create a new pairing key
+```
+
 ## Build
 
 ```
-cargo tauri build --no-bundle                                                       # Linux app
-cargo build --release --manifest-path fleet-qr/Cargo.toml --target x86_64-unknown-linux-musl
-cargo tauri android build --apk --target aarch64                                    # Android (sign it afterwards)
-packaging/make-release.sh                                                           # tarball + checksums
+cargo tauri build --no-bundle                                                         # Linux app
+cargo build --release --manifest-path fleet-agent/Cargo.toml --target x86_64-unknown-linux-musl
+cargo tauri android build --apk --target aarch64                                      # Android (sign it afterwards)
+packaging/make-release.sh                                                             # tarball + checksums
 ```

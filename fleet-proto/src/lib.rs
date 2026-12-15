@@ -1,0 +1,258 @@
+//! Fleet wire protocol.
+//!
+//! A TCP connection is secured with a Noise handshake (`NNpsk0`, ChaChaPoly, BLAKE2s). Both sides know a
+//! 32-byte pre-shared key that the Fleet app gets by scanning the QR code the agent shows, so only a paired
+//! app can complete the handshake, and everything after it is encrypted and authenticated.
+//!
+//! Application messages are split into <= 60 000 byte segments (a Noise message holds at most 65 535 bytes),
+//! each sent as `[u16 length][ciphertext]`. The first plaintext byte of a segment says whether more follow.
+use serde_json::{json, Value};
+use snow::{Builder, StatelessTransportState};
+use std::{io, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{
+        tcp::{OwnedReadHalf, OwnedWriteHalf},
+        TcpStream,
+    },
+};
+
+pub const PORT: u16 = 47801;
+const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_BLAKE2s";
+const SEGMENT: usize = 60_000;
+const MAX_MESSAGE: usize = 96 * 1024 * 1024;
+
+pub type Key = [u8; 32];
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    /// App -> agent. `id` 0 means "no answer wanted".
+    Req { id: u32, method: String, params: Value },
+    /// Agent -> app.
+    Res { id: u32, result: Result<Value, String> },
+    /// Agent -> app, unsolicited.
+    Event { name: String, data: Value },
+    /// Agent -> app: one JPEG picture of the screen.
+    Frame { w: u16, h: u16, jpeg: Vec<u8> },
+}
+
+impl Msg {
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            Msg::Req { id, method, params } => tagged(1, json!({"i": id, "m": method, "p": params})),
+            Msg::Res { id, result } => tagged(
+                2,
+                match result {
+                    Ok(v) => json!({"i": id, "ok": v}),
+                    Err(e) => json!({"i": id, "err": e}),
+                },
+            ),
+            Msg::Event { name, data } => tagged(3, json!({"n": name, "d": data})),
+            Msg::Frame { w, h, jpeg } => {
+                let mut v = Vec::with_capacity(5 + jpeg.len());
+                v.push(4);
+                v.extend_from_slice(&w.to_be_bytes());
+                v.extend_from_slice(&h.to_be_bytes());
+                v.extend_from_slice(jpeg);
+                v
+            }
+        }
+    }
+
+    pub fn decode(b: &[u8]) -> Result<Msg, String> {
+        let (&kind, rest) = b.split_first().ok_or("empty message")?;
+        if kind == 4 {
+            if rest.len() < 4 {
+                return Err("short frame".into());
+            }
+            return Ok(Msg::Frame {
+                w: u16::from_be_bytes([rest[0], rest[1]]),
+                h: u16::from_be_bytes([rest[2], rest[3]]),
+                jpeg: rest[4..].to_vec(),
+            });
+        }
+        let j: Value = serde_json::from_slice(rest).map_err(|e| e.to_string())?;
+        let id = j["i"].as_u64().unwrap_or(0) as u32;
+        match kind {
+            1 => Ok(Msg::Req {
+                id,
+                method: j["m"].as_str().unwrap_or("").to_string(),
+                params: j.get("p").cloned().unwrap_or(Value::Null),
+            }),
+            2 => Ok(Msg::Res {
+                id,
+                result: match j.get("err").and_then(|e| e.as_str()) {
+                    Some(e) => Err(e.to_string()),
+                    None => Ok(j.get("ok").cloned().unwrap_or(Value::Null)),
+                },
+            }),
+            3 => Ok(Msg::Event { name: j["n"].as_str().unwrap_or("").to_string(), data: j.get("d").cloned().unwrap_or(Value::Null) }),
+            k => Err(format!("unknown message kind {k}")),
+        }
+    }
+}
+
+fn tagged(kind: u8, v: Value) -> Vec<u8> {
+    let mut out = vec![kind];
+    out.extend_from_slice(v.to_string().as_bytes());
+    out
+}
+
+fn err(e: impl ToString) -> io::Error {
+    io::Error::new(io::ErrorKind::Other, e.to_string())
+}
+
+pub struct Sender {
+    w: OwnedWriteHalf,
+    st: Arc<StatelessTransportState>,
+    nonce: u64,
+}
+
+pub struct Receiver {
+    r: OwnedReadHalf,
+    st: Arc<StatelessTransportState>,
+    nonce: u64,
+}
+
+impl Sender {
+    pub async fn send(&mut self, m: &Msg) -> io::Result<()> {
+        let plain = m.encode();
+        let mut wire = Vec::with_capacity(plain.len() + 64);
+        let mut chunks: Vec<&[u8]> = plain.chunks(SEGMENT).collect();
+        if chunks.is_empty() {
+            chunks.push(&[]);
+        }
+        let n = chunks.len();
+        for (i, c) in chunks.into_iter().enumerate() {
+            let mut seg = Vec::with_capacity(c.len() + 1);
+            seg.push(if i + 1 == n { 0 } else { 1 });
+            seg.extend_from_slice(c);
+            let mut out = vec![0u8; seg.len() + 16];
+            let len = self.st.write_message(self.nonce, &seg, &mut out).map_err(err)?;
+            self.nonce += 1;
+            wire.extend_from_slice(&(len as u16).to_be_bytes());
+            wire.extend_from_slice(&out[..len]);
+        }
+        self.w.write_all(&wire).await
+    }
+}
+
+impl Receiver {
+    pub async fn recv(&mut self) -> io::Result<Msg> {
+        let mut acc: Vec<u8> = Vec::new();
+        loop {
+            let mut lb = [0u8; 2];
+            self.r.read_exact(&mut lb).await?;
+            let len = u16::from_be_bytes(lb) as usize;
+            let mut ct = vec![0u8; len];
+            self.r.read_exact(&mut ct).await?;
+            let mut pt = vec![0u8; len];
+            let n = self.st.read_message(self.nonce, &ct, &mut pt).map_err(|_| err("decryption failed"))?;
+            self.nonce += 1;
+            if n == 0 {
+                return Err(err("empty segment"));
+            }
+            acc.extend_from_slice(&pt[1..n]);
+            if acc.len() > MAX_MESSAGE {
+                return Err(err("message too large"));
+            }
+            if pt[0] == 0 {
+                break;
+            }
+        }
+        Msg::decode(&acc).map_err(err)
+    }
+}
+
+async fn write_frame(w: &mut OwnedWriteHalf, b: &[u8]) -> io::Result<()> {
+    let mut v = (b.len() as u16).to_be_bytes().to_vec();
+    v.extend_from_slice(b);
+    w.write_all(&v).await
+}
+
+async fn read_frame(r: &mut OwnedReadHalf) -> io::Result<Vec<u8>> {
+    let mut lb = [0u8; 2];
+    r.read_exact(&mut lb).await?;
+    let mut b = vec![0u8; u16::from_be_bytes(lb) as usize];
+    r.read_exact(&mut b).await?;
+    Ok(b)
+}
+
+/// Runs the handshake as the app (initiator). Fails if the agent does not know the same key.
+pub async fn connect(addr: (&str, u16), key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)> {
+    let stream = tokio::time::timeout(timeout, TcpStream::connect(addr)).await.map_err(|_| err("connection timed out"))??;
+    let _ = stream.set_nodelay(true);
+    let (mut r, mut w) = stream.into_split();
+    let params = PATTERN.parse().map_err(err)?;
+    let mut hs = Builder::new(params).psk(0, key).build_initiator().map_err(err)?;
+    let step = async {
+        let mut buf = vec![0u8; 512];
+        let n = hs.write_message(&[], &mut buf).map_err(err)?;
+        write_frame(&mut w, &buf[..n]).await?;
+        let reply = read_frame(&mut r).await?;
+        let mut out = vec![0u8; 512];
+        hs.read_message(&reply, &mut out).map_err(|_| err("This machine did not accept the pairing key"))?;
+        Ok::<_, io::Error>(())
+    };
+    tokio::time::timeout(timeout, step).await.map_err(|_| err("handshake timed out"))??;
+    let st = Arc::new(hs.into_stateless_transport_mode().map_err(err)?);
+    Ok((Sender { w, st: st.clone(), nonce: 0 }, Receiver { r, st, nonce: 0 }))
+}
+
+/// Runs the handshake as the agent (responder). A client with the wrong key never gets past it.
+pub async fn accept(stream: TcpStream, key: &Key, timeout: Duration) -> io::Result<(Sender, Receiver)> {
+    let _ = stream.set_nodelay(true);
+    let (mut r, mut w) = stream.into_split();
+    let params = PATTERN.parse().map_err(err)?;
+    let mut hs = Builder::new(params).psk(0, key).build_responder().map_err(err)?;
+    let step = async {
+        let first = read_frame(&mut r).await?;
+        let mut out = vec![0u8; 512];
+        hs.read_message(&first, &mut out).map_err(|_| err("bad key"))?;
+        let mut buf = vec![0u8; 512];
+        let n = hs.write_message(&[], &mut buf).map_err(err)?;
+        write_frame(&mut w, &buf[..n]).await?;
+        Ok::<_, io::Error>(())
+    };
+    tokio::time::timeout(timeout, step).await.map_err(|_| err("handshake timed out"))??;
+    let st = Arc::new(hs.into_stateless_transport_mode().map_err(err)?);
+    Ok((Sender { w, st: st.clone(), nonce: 0 }, Receiver { r, st, nonce: 0 }))
+}
+
+/// Keys travel in links as URL-safe base64 without padding.
+pub fn key_to_string(k: &Key) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut s = String::new();
+    for c in k.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..=c.len() {
+            s.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    s
+}
+
+pub fn key_from_string(s: &str) -> Option<Key> {
+    let mut bits = 0u32;
+    let mut nb = 0;
+    let mut out = Vec::new();
+    for ch in s.trim().bytes() {
+        let v = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' => continue,
+            _ => return None,
+        } as u32;
+        bits = bits << 6 | v;
+        nb += 6;
+        if nb >= 8 {
+            nb -= 8;
+            out.push((bits >> nb) as u8);
+            bits &= (1 << nb) - 1;
+        }
+    }
+    out.try_into().ok()
+}

@@ -2,67 +2,126 @@
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
 <link rel="stylesheet" href="xterm.css">
 <link rel="stylesheet" href="app.css">
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>
 </head><body>
+
 <div id="list" class="screen">
-  <header><h1>Fleet</h1><div class="hb"><button id="help" class="icon alt" aria-label="Help">?</button><button id="linkbtn" class="icon alt" aria-label="Pair">⇄</button><button id="add" class="icon" aria-label="Add machine">+</button></div></header>
-  <div id="tabs"><button data-g="pc">Personal computers <span class="n"></span></button><button data-g="server">Servers <span class="n"></span></button></div>
+  <header class="top">
+    <h1>Fleet</h1>
+    <div class="hb">
+      <button id="help" class="ib" aria-label="Help"></button>
+      <button id="linkbtn" class="ib" aria-label="Phone and computer"></button>
+    </div>
+  </header>
+  <div id="tabs" role="tablist">
+    <button role="tab" data-g="pc"><span class="lbl">Computers</span><span class="n"></span></button>
+    <button role="tab" data-g="server"><span class="lbl">Servers</span><span class="n"></span></button>
+  </div>
   <div id="cards"></div>
-  <p id="empty" class="dim" hidden></p>
+  <div id="empty" hidden>
+    <div class="eico" id="eico"></div>
+    <h2 id="etitle"></h2>
+    <p id="etext"></p>
+    <button id="ecta" class="btn pri"></button>
+    <button id="emanual" class="btn ghost">Enter details by hand</button>
+  </div>
+  <button id="add" class="fab" aria-label="Add machine"></button>
 </div>
 
 <div id="edit" class="screen" hidden>
-  <header><button id="e-cancel" class="link">Cancel</button><h2 id="e-title">Device</h2><button id="e-save" class="link bold">Save</button></header>
+  <header class="bar"><button id="e-cancel" class="tb">Cancel</button><h2 id="e-title">Machine</h2><button id="e-save" class="tb strong">Save</button></header>
   <form id="form" autocomplete="off">
-    <label>Name<input name="name" placeholder="Plex server"></label>
-    <label>Address<input name="host" placeholder="192.168.1.10 or hostname" autocapitalize="none" autocorrect="off"></label>
-    <label>Goes in the tab<select name="group"><option value="pc">Personal computers</option><option value="server">Servers</option></select></label>
-    <label>System<select name="kind"><option>Linux</option><option>Windows</option><option>Mac</option><option>Other</option></select></label>
-    <h3>SSH terminal</h3>
-    <label class="row"><input type="checkbox" name="ssh"> Enable SSH</label>
-    <div id="ssh-fields">
-      <label>Port<input name="sshPort" inputmode="numeric" placeholder="22"></label>
-      <label>Username<input name="user" autocapitalize="none" autocorrect="off"></label>
-      <label>Password (or key passphrase)<input name="pass" type="password"></label>
-      <label>Private key (optional, paste PEM or OpenSSH)<textarea name="key" rows="3" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea></label>
+    <div class="sec">Machine</div>
+    <div class="grp">
+      <label class="f"><span>Name</span><input name="name" placeholder="Living room PC"></label>
+      <label class="f"><span>Address</span><input name="host" placeholder="192.168.1.10 or name" autocapitalize="none" autocorrect="off"></label>
+      <label class="f"><span>Tab</span><select name="group"><option value="pc">Computers</option><option value="server">Servers</option></select></label>
+      <label class="f"><span>System</span><select name="kind"><option>Linux</option><option>Windows</option><option>Mac</option><option>Other</option></select></label>
     </div>
-    <h3>Remote control</h3>
-    <label>Link to open<input name="ctrlUrl" placeholder="https://… (Guacamole, web UI) or vnc://host:5900 or rdp://host" autocapitalize="none" autocorrect="off"></label>
-    <p class="hint dim">http/https opens in your browser. vnc:// and rdp:// open your VNC or RDP app (for example bVNC or RD Client).</p>
-    <h3>Extras</h3>
-    <label>MAC address for Wake-on-LAN<input name="mac" placeholder="AA:BB:CC:DD:EE:FF" autocapitalize="characters"></label>
-    <label>Port for the online check (blank = SSH port)<input name="statusPort" inputmode="numeric"></label>
-    <button type="button" id="e-delete" class="danger">Delete this machine</button>
+
+    <div class="sec">Terminal (SSH)</div>
+    <div class="grp">
+      <label class="f sw"><span>Enable SSH terminal</span><input type="checkbox" name="ssh"></label>
+      <div id="ssh-fields">
+        <label class="f"><span>Port</span><input name="sshPort" inputmode="numeric" placeholder="22"></label>
+        <label class="f"><span>Username</span><input name="user" autocapitalize="none" autocorrect="off"></label>
+        <label class="f"><span>Password</span><input name="pass" type="password" placeholder="Ask me each time"></label>
+        <label class="f col"><span>Private key (optional)</span><textarea name="key" rows="3" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Paste a PEM or OpenSSH key"></textarea></label>
+      </div>
+    </div>
+    <p class="note">Leave the password empty and Fleet asks for it when you connect.</p>
+
+    <div class="sec">Remote desktop</div>
+    <div class="grp">
+      <label class="f col"><span>Link to open</span><input name="ctrlUrl" placeholder="vnc://host:5900, rdp://host or https://…" autocapitalize="none" autocorrect="off"></label>
+    </div>
+    <p class="note">https links open in your browser. vnc:// and rdp:// open your VNC or RDP app.</p>
+
+    <div class="sec">Extras</div>
+    <div class="grp">
+      <label class="f"><span>MAC address</span><input name="mac" placeholder="AA:BB:CC:DD:EE:FF" autocapitalize="characters"></label>
+      <label class="f"><span>Online check port</span><input name="statusPort" inputmode="numeric" placeholder="SSH port"></label>
+    </div>
+    <p class="note">The MAC address lets you wake the machine from sleep (Wake-on-LAN).</p>
+
+    <div class="sec">Fleet Agent</div>
+    <div class="grp">
+      <label class="f"><span>Port</span><input name="agentPort" inputmode="numeric" placeholder="47801"></label>
+      <label class="f"><span>Pairing key</span><input name="agentKey" type="password" placeholder="Scan the QR code"></label>
+    </div>
+    <p class="note">The agent gives you the screen, power, sound, files and more. Run fleet-qr on the machine and scan its code.</p>
+    <button type="button" id="e-delete" class="btn danger">Delete machine</button>
   </form>
 </div>
 
 <div id="term" class="screen" hidden>
-  <header><button id="t-back" class="link">‹ Back</button><h2 id="t-title"></h2><span id="t-state" class="dim">…</span></header>
+  <header class="bar"><button id="t-back" class="tb">‹ Back</button><h2 id="t-title"></h2><span id="t-state" class="chip">…</span></header>
   <div id="xt"></div>
+  <div id="t-msg" hidden></div>
   <div id="keys">
     <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button id="ctrl">Ctrl</button>
     <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
     <button data-s="|">|</button><button data-s="~">~</button><button data-s="/">/</button><button data-s="-">-</button>
     <button data-k="pgup">PgUp</button><button data-k="pgdn">PgDn</button><button data-k="home">Home</button><button data-k="end">End</button>
     <button data-c="c">^C</button><button data-c="d">^D</button><button data-c="z">^Z</button>
-    <button id="kbd">⌨</button>
+    <button id="kbd">Keyboard</button>
   </div>
 </div>
 
+<div id="machine" class="screen" hidden>
+  <header class="bar"><button id="m-back" class="tb">‹ Back</button><h2 id="m-title"></h2><button id="m-edit" class="tb">Edit</button></header>
+  <div id="m-body"></div>
+</div>
+
+<div id="viewer" class="screen" hidden>
+  <header class="bar"><button id="v-close" class="tb">‹ Close</button><h2 id="v-title"></h2><button id="v-quality" class="tb">Quality</button></header>
+  <div id="v-stage"><canvas id="v-canvas"></canvas><div id="v-msg" hidden></div></div>
+  <div id="v-keys">
+    <button id="vk-kbd" class="wide">Keyboard</button><button id="vk-drag" class="wide">Drag</button>
+    <button data-m="ctrl">Ctrl</button><button data-m="alt">Alt</button><button data-m="shift">Shift</button><button data-m="super">Super</button>
+    <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="enter">Enter</button><button data-k="bksp">⌫</button><button data-k="del">Del</button>
+    <button data-k="left">←</button><button data-k="up">↑</button><button data-k="down">↓</button><button data-k="right">→</button>
+    <button data-k="home">Home</button><button data-k="end">End</button><button data-k="pgup">PgUp</button><button data-k="pgdn">PgDn</button>
+    <button data-k="f5">F5</button><button data-k="f11">F11</button>
+  </div>
+  <input id="v-text" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-label="Keyboard input">
+</div>
+
 <div id="link" class="screen" hidden>
-  <header><button id="l-back" class="link">‹ Back</button><h2 id="l-title">Link</h2><span></span></header>
+  <header class="bar"><button id="l-back" class="tb">‹ Back</button><h2 id="l-title">Link</h2><span></span></header>
   <div id="l-body"></div>
 </div>
 
 <div id="intro" class="screen" hidden>
   <div id="slides"></div>
-  <div id="intro-nav"><button id="i-skip" class="link">Skip</button><div id="dots"></div><button id="i-next" class="link bold">Next</button></div>
+  <div id="intro-nav"><div id="dots"></div><button id="i-next" class="btn pri"></button><button id="i-skip" class="btn ghost">Skip</button></div>
 </div>
 
-<div id="scanbar" hidden><span>Point the camera at the QR code</span><button id="scancancel">Cancel</button></div>
+<div id="scanbar" hidden><span>Point the camera at the QR code</span><button id="scancancel" class="btn small">Cancel</button></div>
 
 <div id="sheet" hidden><div class="panel" id="panel"></div></div>
 <div id="toast" hidden></div>

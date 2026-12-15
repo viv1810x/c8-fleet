@@ -1,0 +1,12 @@
+[package]
+name = "fleet-proto"
+version = "0.3.0"
+edition = "2021"
+description = "Wire protocol shared by Fleet Agent and the Fleet app: Noise-encrypted framed messages"
+
+[dependencies]
+tokio = { version = "1", features = ["net", "io-util", "time"] }
+snow = "0.9"
+serde_json = "1"
+
+[workspace]

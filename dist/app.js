@@ -2,62 +2,117 @@ const T = window.__TAURI__;
 const invoke = (c, a) => T.core.invoke(c, a);
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
-let devices = [], status = {}, editing = null, pollTimer = null;
+let devices = [], status = {}, editing = null;
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
 let tab = store.get('fleetTab') === 'server' ? 'server' : 'pc';
+const isMobile = () => !!T.barcodeScanner;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-function toast(msg, ms = 3500) {
-  const t = $('toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
+// ---------- icons ----------
+const P = {
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1.1.9-1.1 1.7M12 17h.01"/>',
+  link: '<rect x="2.5" y="5" width="13" height="9" rx="1.6"/><path d="M6 18.5h6M9 14v4.5"/><rect x="17" y="9" width="4.5" height="9" rx="1.3"/>',
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  server: '<rect x="3" y="3.5" width="18" height="7" rx="2"/><rect x="3" y="13.5" width="18" height="7" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
+  terminal: '<path d="M4 6l6 6-6 6M12 18h8"/>',
+  power: '<path d="M12 3v8M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>',
+  more: '<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>',
+  scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 12h8"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/>',
+  paste: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  restart: '<path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
+  file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/>',
+  back: '<path d="M15 6l-6 6 6 6"/>',
+};
+const ico = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[n] || '') + '</svg>';
+$('help').innerHTML = ico('help'); $('linkbtn').innerHTML = ico('link'); $('add').insertAdjacentHTML('afterbegin', ico('plus'));
+
+// ---------- messages ----------
+function toast(msg, ms = 3500, kind) {
+  const t = $('toast'); t.textContent = msg;
+  t.className = kind || (/fail|error|could not|couldn.t|refused|denied|wrong|not available|cannot|can.t/i.test(msg) ? 'err' : '');
+  t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
+}
+window.addEventListener('error', (e) => { console.error(e.error || e.message); toast('Something went wrong: ' + (e.message || 'unknown error'), 6000, 'err'); });
+window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); toast(nice(e.reason), 6000, 'err'); });
+function nice(e) {
+  const s = String((e && e.message) || e || '');
+  if (/cancel/i.test(s)) return 'Cancelled';
+  if (/not paired/i.test(s)) return 'Not paired with the computer yet';
+  if (/timed? ?out|timeout/i.test(s)) return 'That took too long. Check that both devices are on the same network.';
+  if (/refused|unreachable|no route|failed to connect|error sending request/i.test(s)) return 'Could not connect. Check the address and that the other device is on.';
+  return s.length > 140 ? s.slice(0, 140) + '…' : s || 'Something went wrong';
 }
 
 // ---------- list ----------
-async function load() {
-  devices = await invoke('list_devices');
-  render();
-  refreshStatus();
-}
+async function load() { devices = await invoke('list_devices'); render(); refreshStatus(); }
 function render() {
   const mine = devices.filter((d) => groupOf(d) === tab);
   for (const b of document.querySelectorAll('#tabs button')) {
-    b.classList.toggle('on', b.dataset.g === tab);
-    b.querySelector('.n').textContent = '(' + devices.filter((d) => groupOf(d) === b.dataset.g).length + ')';
+    b.classList.toggle('on', b.dataset.g === tab); b.setAttribute('aria-selected', b.dataset.g === tab);
+    b.querySelector('.n').textContent = devices.filter((d) => groupOf(d) === b.dataset.g).length;
   }
-  const em = $('empty'); em.hidden = mine.length > 0;
-  em.textContent = tab === 'pc' ? 'No personal computers yet. Tap + to add one, or scan its QR code.' : 'No servers yet. Tap + to add one, or scan its QR code.';
   const box = $('cards'); box.textContent = '';
+  $('cards').hidden = mine.length === 0; $('empty').hidden = mine.length > 0;
+  if (!mine.length) {
+    const pc = tab === 'pc';
+    $('eico').innerHTML = ico(pc ? 'monitor' : 'server');
+    $('etitle').textContent = pc ? 'No computers yet' : 'No servers yet';
+    $('etext').textContent = isMobile()
+      ? 'On the machine, open a terminal and run fleet-qr, then scan the code it shows.'
+      : 'Add the machines you want to reach. Open a terminal, wake them, or jump into remote desktop.';
+    $('ecta').textContent = isMobile() ? 'Scan a QR code' : (pc ? 'Add a computer' : 'Add a server');
+    $('ecta').onclick = () => (isMobile() ? scanAny() : edit(null));
+    $('emanual').hidden = !isMobile(); $('emanual').onclick = () => edit(null);
+    $('add').hidden = true;
+    return;
+  }
+  $('add').hidden = false;
   for (const d of mine) {
-    const c = document.createElement('div'); c.className = 'card';
+    const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button');
     const st = status[d.id];
-    c.innerHTML = '<span class="dot ' + (st === true ? 'on' : st === false ? 'off' : '') + '"></span>' +
-      '<div class="t"><div class="n"></div><div class="s"></div></div><div class="tags"></div>';
+    const sys = d.kind === 'Server' ? 'Linux' : d.kind || 'Linux';
+    c.innerHTML = '<div class="ico">' + ico(groupOf(d) === 'server' ? 'server' : 'monitor') + '</div>' +
+      '<div class="t"><div class="n"></div><div class="s"></div></div>' +
+      (st === false && d.mac ? '<button class="wake">Wake</button>' : '<div class="st ' + (st === true ? 'on' : st === false ? 'off' : '') + '"><i></i>' + (st === true ? 'Online' : st === false ? 'Offline' : '…') + '</div>') +
+      '<button class="more" aria-label="More">' + ico('more') + '</button>';
     c.querySelector('.n').textContent = d.name || d.host;
-    c.querySelector('.s').textContent = d.host + ' · ' + (d.kind === 'Server' ? 'Linux' : d.kind || 'Linux');
-    const tags = c.querySelector('.tags');
-    if (d.ssh) tags.insertAdjacentHTML('beforeend', '<span class="tag">SSH</span>');
-    if (d.ctrlUrl) tags.insertAdjacentHTML('beforeend', '<span class="tag">CTRL</span>');
-    let timer = null, long = false;
-    c.addEventListener('touchstart', () => { long = false; timer = setTimeout(() => { long = true; manage(d); }, 550); }, { passive: true });
-    c.addEventListener('touchend', () => clearTimeout(timer));
-    c.addEventListener('touchmove', () => clearTimeout(timer), { passive: true });
-    c.addEventListener('contextmenu', (e) => { e.preventDefault(); });
-    c.addEventListener('click', () => { if (!long) tap(d); });
+    c.querySelector('.s').textContent = d.host + ' · ' + sys;
+    const w = c.querySelector('.wake');
+    if (w) w.onclick = (e) => { e.stopPropagation(); wake(d); };
+    c.querySelector('.more').onclick = (e) => { e.stopPropagation(); manage(d); };
+    c.onclick = () => tap(d);
     box.appendChild(c);
   }
 }
+async function wake(d) {
+  try { await invoke('wake', { mac: d.mac }); toast('Wake signal sent to ' + (d.name || d.host) + '. Give it a minute.', 4000, ''); } catch (e) { toast(nice(e)); }
+}
 async function refreshStatus() {
   await Promise.all(devices.map(async (d) => {
-    const port = d.statusPort || (d.ssh ? d.sshPort || 22 : 80);
+    const port = d.statusPort || (d.agentKey ? d.agentPort || 47801 : d.ssh ? d.sshPort || 22 : 80);
     try { status[d.id] = await invoke('check_port', { host: d.host, port }); } catch { status[d.id] = false; }
   }));
   if (!$('list').hidden) render();
 }
-function sheet(title, items) {
+function sheet(title, items, sub) {
   const p = $('panel'); p.textContent = '';
   const h = document.createElement('h3'); h.textContent = title; p.appendChild(h);
-  for (const [label, fn, cls] of items) {
-    const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls;
+  if (sub) { const s = document.createElement('div'); s.className = 'sub'; s.textContent = sub; p.appendChild(s); }
+  for (const [label, fn, cls, icon] of items) {
+    const b = document.createElement('button'); if (cls) b.className = cls;
+    b.innerHTML = (icon ? ico(icon) : '') + '<span></span>'; b.querySelector('span').textContent = label;
     b.onclick = () => { $('sheet').hidden = true; if (fn) fn(); };
     p.appendChild(b);
   }
@@ -65,34 +120,27 @@ function sheet(title, items) {
   x.onclick = () => ($('sheet').hidden = true); p.appendChild(x);
   $('sheet').hidden = false;
 }
-function tap(d) {
-  const opts = [];
-  if (d.ssh) opts.push(['SSH terminal', () => openTerm(d)]);
-  if (d.ctrlUrl) opts.push(['Remote control', () => openCtrl(d)]);
-  if (opts.length === 1) return opts[0][1]();
-  if (opts.length === 0) return edit(d);
-  sheet(d.name || d.host, opts);
-}
+$('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').hidden = true; });
+function tap(d) { openMachine(d); }
 function manage(d) {
-  const items = [['Edit', () => edit(d)]];
-  if (d.mac) items.unshift(['Wake (Wake-on-LAN)', async () => {
-    try { await invoke('wake', { mac: d.mac }); toast('Wake packet sent'); } catch (e) { toast(String(e)); }
-  }]);
-  if (d.ssh) items.unshift(['SSH terminal', () => openTerm(d)]);
-  if (d.ctrlUrl) items.unshift(['Remote control', () => openCtrl(d)]);
-  sheet(d.name || d.host, items);
+  const items = [['Open', () => openMachine(d), '', 'monitor']];
+  if (d.ssh) items.push(['Open terminal', () => startTerm(d), '', 'terminal']);
+  if (d.mac) items.push(['Wake up', () => wake(d), '', 'power']);
+  items.push(['Edit details', () => edit(d), '', 'edit']);
+  sheet(d.name || d.host, items, d.host);
 }
 async function openCtrl(d) {
   try { await invoke('open_url', { url: d.ctrlUrl.trim() }); }
-  catch (e) { toast('Could not open it. For vnc:// or rdp:// links, install a VNC or RDP app. ' + e, 6000); }
+  catch (e) { toast('Could not open it. For vnc:// or rdp:// links you need a VNC or RDP app installed.', 6000); }
 }
 for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { tab = b.dataset.g; store.set('fleetTab', tab); render(); };
 $('add').onclick = () => {
-  const items = [];
-  if (T.barcodeScanner) items.push(['Scan a QR code', scanAny]);
-  items.push(['Paste a link (fleet://add…)', () => ask('Paste the link', [['fleet://add?…']], 'Add', ([v]) => handleScan(v))]);
-  items.push(['Enter by hand', () => edit(null)]);
-  sheet(tab === 'pc' ? 'Add a personal computer' : 'Add a server', items);
+  if (!isMobile()) return edit(null);
+  sheet(tab === 'pc' ? 'Add a computer' : 'Add a server', [
+    ['Scan a QR code', scanAny, '', 'scan'],
+    ['Paste a link', () => ask('Paste the link', [['fleet://add?…']], 'Add', ([v]) => handleScan(v)), '', 'paste'],
+    ['Enter details by hand', () => edit(null), '', 'edit'],
+  ], 'On the machine, run fleet-qr in a terminal to show its code.');
 };
 $('help').onclick = () => intro(false);
 
@@ -105,31 +153,32 @@ function edit(d) {
   e.ssh.checked = !!v.ssh; e.sshPort.value = v.sshPort || 22; e.user.value = v.user || '';
   e.pass.value = v.pass || ''; e.key.value = v.key || ''; e.ctrlUrl.value = v.ctrlUrl || '';
   e.mac.value = v.mac || ''; e.statusPort.value = v.statusPort || '';
+  e.agentPort.value = v.agentPort || ''; e.agentKey.value = v.agentKey || '';
   $('e-title').textContent = d ? 'Edit machine' : 'New machine';
-  $('e-delete').hidden = !d; sshVis(); show('edit');
+  $('e-delete').hidden = !d; sshVis(); show('edit'); $('form').scrollTop = 0;
 }
 function sshVis() { $('ssh-fields').hidden = !f().ssh.checked; }
 $('form').elements.ssh.onchange = sshVis;
 $('e-cancel').onclick = () => show('list');
 $('e-save').onclick = async () => {
   const e = f();
-  if (!e.host.value.trim()) return toast('Enter an address');
+  if (!e.host.value.trim()) return toast('Enter the machine’s address first');
   const dev = {
     id: editing ? editing.id : '', name: e.name.value.trim(), host: e.host.value.trim(), kind: e.kind.value, group: e.group.value,
     ssh: e.ssh.checked, sshPort: parseInt(e.sshPort.value) || 22, user: e.user.value.trim(), pass: e.pass.value,
     key: e.key.value, hostKey: '', ctrlUrl: e.ctrlUrl.value.trim(), mac: e.mac.value.trim(),
-    statusPort: parseInt(e.statusPort.value) || 0,
+    statusPort: parseInt(e.statusPort.value) || 0, agentPort: parseInt(e.agentPort.value) || 0, agentKey: e.agentKey.value.trim(),
   };
-  try { await invoke('save_device', { device: dev }); } catch (x) { return toast(String(x)); }
+  try { await invoke('save_device', { device: dev }); } catch (x) { return toast(nice(x)); }
   tab = dev.group; store.set('fleetTab', tab);
   show('list'); load();
 };
 $('e-delete').onclick = () => sheet('Delete ' + (editing.name || editing.host) + '?', [['Delete', async () => {
   await invoke('delete_device', { id: editing.id }); show('list'); load();
-}, 'danger']]);
+}, 'danger', 'trash']], 'This only removes it from Fleet.');
 
 // ---------- terminal ----------
-let term, fit, sid = null, unlisten = null, ctrlOn = false;
+let term, fit, sid = null, unlisten = null, ctrlOn = false, session = null;
 const KEYS = { esc: '\x1b', tab: '\t', up: '\x1b[A', down: '\x1b[B', right: '\x1b[C', left: '\x1b[D',
   pgup: '\x1b[5~', pgdn: '\x1b[6~', home: '\x1b[H', end: '\x1b[F' };
 function sendInput(s) { if (sid) invoke('ssh_input', { sid, data: s }); }
@@ -145,23 +194,59 @@ function typed(d) {
 function setCtrl(on) { ctrlOn = on; $('ctrl').classList.toggle('on', on); }
 function fitTerm() { try { fit.fit(); if (sid) invoke('ssh_resize', { sid, cols: term.cols, rows: term.rows }); } catch {} }
 
-async function openTerm(d) {
-  show('term'); $('t-title').textContent = d.name || d.host; $('t-state').textContent = 'connecting…';
-  $('xt').textContent = ''; setCtrl(false);
+// asks for a password only when the machine has none saved
+function startTerm(d, why) {
+  if (!d.ssh) return toast('SSH is turned off for this machine. Turn it on under Edit.');
+  if (!d.user) { toast('Add a username for this machine first.'); return edit(d); }
+  if (d.pass || (d.key && d.key.trim())) return openTerm(d);
+  ask('Password for ' + d.user + '@' + (d.name || d.host), [['Password', '', 'text', 'password']], 'Connect', ([pw], remember) => {
+    if (!pw) return toast('Enter the password to connect');
+    openTerm(d, pw, remember);
+  }, { remember: 'Remember on this phone', sub: why || 'Fleet does not store it unless you ask.' });
+}
+function problem(d, code) {
+  const n = d.name || d.host, port = d.sshPort || 22;
+  if (code === 'TIMEOUT') return { t: 'Can’t reach ' + n, x: 'It did not answer. Check that it is turned on and that you are on the same network, or connected to your VPN.', a: d.mac ? [['Wake it up', () => wake(d)]] : [] };
+  if (code === 'AUTH') return { t: 'Wrong username or password', x: 'Check the username and password for ' + n + '.', a: [['Try again', () => { closeTerm(); startTerm(d, 'The last password was not accepted.'); }], ['Edit details', () => { closeTerm(); edit(d); }]] };
+  if (code === 'HOSTKEY') return { t: 'This machine looks different', x: 'Its SSH identity changed since the last visit. That is normal if you reinstalled it. If not, someone might be intercepting the connection.', a: [['Trust the new identity', async () => { await invoke('forget_host_key', { id: d.id }); closeTerm(); startTerm(d); }]] };
+  if (code.startsWith('CONNECT:')) {
+    const raw = code.slice(8);
+    if (/refused/i.test(raw)) return { t: 'SSH isn’t running on ' + n, x: 'The machine is reachable but nothing is listening on port ' + port + '. Install and start an SSH server on it (Linux: sudo systemctl enable --now sshd).', a: [] };
+    if (/unreachable|no route|resolve|lookup|name or service/i.test(raw)) return { t: 'Can’t find ' + n, x: 'Check the address (' + d.host + '). The machine may be off or on another network.', a: [['Edit details', () => { closeTerm(); edit(d); }]] };
+    return { t: 'Couldn’t connect', x: raw, a: [] };
+  }
+  return { t: 'Something went wrong', x: code, a: [] };
+}
+function showProblem(d, code) {
+  const p = problem(d, code), m = $('t-msg');
+  m.innerHTML = '<div class="eico">' + ico('alert') + '</div><h3></h3><p></p>';
+  m.querySelector('h3').textContent = p.t; m.querySelector('p').textContent = p.x;
+  for (const [label, fn] of p.a) { const b = document.createElement('button'); b.className = 'btn pri'; b.textContent = label; b.onclick = fn; m.appendChild(b); }
+  const r = document.createElement('button'); r.className = 'btn'; r.textContent = 'Try again'; r.onclick = () => { m.hidden = true; if (term) term.clear(); openTerm(d, session && session.pw, session && session.remember); };
+  if (code !== 'AUTH' && code !== 'HOSTKEY') m.appendChild(r);
+  const b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = 'Back to list'; b.onclick = closeTerm; m.appendChild(b);
+  m.hidden = false;
+}
+async function openTerm(d, pw, remember) {
+  show('term'); $('t-title').textContent = d.name || d.host; $('t-state').textContent = 'Connecting…'; $('t-msg').hidden = true;
+  $('xt').textContent = ''; setCtrl(false); session = { d, pw, remember };
   term = new Terminal({ fontSize: 13, cursorBlink: true, fontFamily: 'monospace', scrollback: 5000, theme: { background: '#000000' } });
   fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('xt')); fit.fit();
   term.onData(typed);
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-  const notes = [];
+  let first = true;
   try {
-    sid = await invoke('ssh_open', { id: d.id, cols: term.cols, rows: term.rows });
-  } catch (e) { $('t-state').textContent = 'failed'; term.write('\r\n' + e + '\r\n'); return; }
-  unlisten = await T.event.listen('ssh-' + sid, (ev) => {
+    sid = await invoke('ssh_open', { id: d.id, cols: term.cols, rows: term.rows, pass: pw || null });
+  } catch (e) { $('t-state').textContent = 'Failed'; return showProblem(d, String(e)); }
+  unlisten = await T.event.listen('ssh-' + sid, async (ev) => {
     const { kind, data } = ev.payload;
-    if (kind === 'data') { $('t-state').textContent = 'connected'; term.write(b64(data)); }
+    if (kind === 'data') {
+      $('t-state').textContent = 'Connected'; term.write(b64(data));
+      if (first) { first = false; if (remember && pw) { try { await invoke('save_device', { device: { ...d, pass: pw } }); load(); } catch {} } }
+    }
     else if (kind === 'info') term.write('\x1b[90m' + data + '\x1b[0m\r\n');
-    else if (kind === 'error') { $('t-state').textContent = 'failed'; term.write('\r\n\x1b[31m' + data + '\x1b[0m\r\n'); sid = null; }
-    else if (kind === 'close') { $('t-state').textContent = 'closed'; term.write('\r\n\x1b[90m[connection closed]\x1b[0m\r\n'); sid = null; }
+    else if (kind === 'error') { $('t-state').textContent = 'Failed'; sid = null; showProblem(d, data); }
+    else if (kind === 'close') { $('t-state').textContent = 'Closed'; term.write('\r\n\x1b[90m[connection closed]\x1b[0m\r\n'); sid = null; }
   });
   term.focus();
 }
@@ -169,7 +254,8 @@ async function closeTerm() {
   if (sid) invoke('ssh_close', { sid }); sid = null;
   if (unlisten) { unlisten(); unlisten = null; }
   if (term) { term.dispose(); term = null; }
-  show('list'); refreshStatus();
+  $('t-msg').hidden = true;
+  if (returnTo) { const r = returnTo; returnTo = null; r(); } else { show('list'); refreshStatus(); }
 }
 $('t-back').onclick = closeTerm;
 for (const b of document.querySelectorAll('#keys button')) {
@@ -191,35 +277,98 @@ function vv() { // follow the on-screen keyboard
 if (window.visualViewport) window.visualViewport.addEventListener('resize', vv);
 window.addEventListener('resize', vv);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('list').hidden) refreshStatus(); });
-pollTimer = setInterval(() => { if (!$('list').hidden && !document.hidden) refreshStatus(); }, 15000);
+setInterval(() => { if (!$('list').hidden && !document.hidden) refreshStatus(); }, 15000);
+
+// ---------- small dialogs ----------
+// fields: [placeholder, value, inputMode, type]; go(values, rememberChecked)
+function ask(title, fields, ok, go, opts = {}) {
+  const p = $('panel'); p.textContent = '';
+  const h = document.createElement('h3'); h.textContent = title; p.appendChild(h);
+  if (opts.sub) { const s = document.createElement('div'); s.className = 'sub'; s.textContent = opts.sub; p.appendChild(s); }
+  const els = fields.map(([ph, val, mode, type]) => {
+    const i = document.createElement('input'); i.placeholder = ph; i.value = val || ''; if (mode) i.inputMode = mode; if (type) i.type = type;
+    i.autocapitalize = 'none'; i.autocomplete = 'off'; p.appendChild(i); return i;
+  });
+  let chk = null;
+  if (opts.remember) { const l = document.createElement('label'); l.className = 'chk'; chk = document.createElement('input'); chk.type = 'checkbox'; l.appendChild(chk); l.append(opts.remember); p.appendChild(l); }
+  const run = () => { $('sheet').hidden = true; go(els.map((e) => e.value.trim()), chk ? chk.checked : false); };
+  const b = document.createElement('button'); b.className = 'go'; b.textContent = ok; b.onclick = run; p.appendChild(b);
+  const x = document.createElement('button'); x.textContent = 'Cancel'; x.className = 'cancel'; x.onclick = () => ($('sheet').hidden = true); p.appendChild(x);
+  els.forEach((e) => e.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') run(); }));
+  $('sheet').hidden = false; if (els[0]) setTimeout(() => els[0].focus(), 80);
+}
+
+// ---------- scanning ----------
+let scanning = false;
+async function scanAny() {
+  const bs = T.barcodeScanner;
+  if (!bs) return toast('QR scanning is only available in the phone app.');
+  try {
+    let p = await bs.checkPermissions(); if (p !== 'granted') p = await bs.requestPermissions();
+    if (p !== 'granted') return toast('Allow camera access in Android settings to scan QR codes.', 6000);
+    scanning = true; document.body.classList.add('scanning'); $('scanbar').hidden = false;
+    const r = await bs.scan({ windowed: true, formats: ['QR_CODE'] });
+    stopScan();
+    await handleScan(r.content);
+  } catch (e) { stopScan(); if (!/cancel/i.test(String(e))) toast('The camera could not scan: ' + nice(e), 6000); }
+}
+function stopScan() { scanning = false; document.body.classList.remove('scanning'); $('scanbar').hidden = true; }
+$('scancancel').onclick = async () => { try { await T.barcodeScanner.cancel(); } catch {} stopScan(); };
+async function handleScan(text) {
+  text = (text || '').trim();
+  try {
+    if (text.startsWith('fleet://pair')) {
+      const u = new URL(text.replace('fleet://', 'http://'));
+      return doPair((u.searchParams.get('h') || '').split(',').filter(Boolean), u.searchParams.get('c') || '');
+    }
+    if (text.startsWith('fleet://add')) {
+      const q = new URL(text.replace('fleet://', 'http://')).searchParams;
+      const kind = q.get('k') || 'Linux';
+      const nd = {
+        name: q.get('n') || '', host: q.get('h') || '', kind, group: q.get('g') === 'server' ? 'server' : 'pc',
+        ssh: q.get('s') !== '0', sshPort: parseInt(q.get('p')) || 22, user: q.get('u') || '',
+        ctrlUrl: q.get('c') || '', mac: q.get('m') || '', agentPort: parseInt(q.get('ap')) || 0, agentKey: q.get('ak') || '',
+      };
+      if (!nd.host) return toast('That QR code has no address in it.');
+      const old = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort);
+      if (old) {
+        tab = groupOf(old); store.set('fleetTab', tab);
+        if (nd.agentKey && old.agentKey !== nd.agentKey) {
+          const upd = { ...old, agentKey: nd.agentKey, agentPort: nd.agentPort };
+          await invoke('save_device', { device: upd }); await load();
+          toast('Fleet Agent paired with ' + (old.name || old.host), 3500, '');
+          return openMachine(devices.find((x) => x.id === old.id) || upd);
+        }
+        toast((old.name || old.host) + ' is already in Fleet.'); render(); return;
+      }
+      tab = nd.group; store.set('fleetTab', tab);
+      edit(null); const e = f();
+      e.name.value = nd.name; e.host.value = nd.host; e.kind.value = nd.kind === 'Server' ? 'Linux' : nd.kind; e.group.value = nd.group;
+      e.ssh.checked = nd.ssh; e.sshPort.value = nd.sshPort; e.user.value = nd.user; e.ctrlUrl.value = nd.ctrlUrl; e.mac.value = nd.mac; e.agentPort.value = nd.agentPort || ''; e.agentKey.value = nd.agentKey; sshVis();
+      $('e-title').textContent = 'New from QR';
+      return;
+    }
+    toast('That is not a Fleet QR code.');
+  } catch (e) { toast('Could not read that code: ' + nice(e)); }
+}
 
 // ---------- link: phone <-> computer ----------
 let isDesktop = false, linkTimer = null, inboxTimer = null;
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('link').hidden && !isDesktop) renderLink(); });
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function box(html) { const d = document.createElement('div'); d.className = 'box'; d.innerHTML = html; $('l-body').appendChild(d); return d; }
 function btn(parent, label, fn, cls) { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = fn; parent.appendChild(b); return b; }
-function ask(title, fields, ok, go) {
-  const p = $('panel'); p.textContent = '';
-  const h = document.createElement('h3'); h.textContent = title; p.appendChild(h);
-  const els = fields.map(([ph, val, mode]) => { const i = document.createElement('input'); i.placeholder = ph; i.value = val || ''; if (mode) i.inputMode = mode; i.style.marginBottom = '8px'; p.appendChild(i); return i; });
-  const b = document.createElement('button'); b.textContent = ok; b.style.textAlign = 'center'; b.style.background = '#0a84ff';
-  b.onclick = () => { $('sheet').hidden = true; go(els.map((e) => e.value.trim())); }; p.appendChild(b);
-  const x = document.createElement('button'); x.textContent = 'Cancel'; x.className = 'cancel'; x.onclick = () => ($('sheet').hidden = true); p.appendChild(x);
-  $('sheet').hidden = false;
-}
 async function openLink() {
   show('link'); await renderLink();
   clearInterval(linkTimer);
   if (isDesktop) linkTimer = setInterval(() => { if (!$('link').hidden && $('sheet').hidden) renderLink(); }, 4000);
 }
-async function renderLink() { if (isDesktop) await renderDesktopLink(); else await renderPhoneLink(); }
+async function renderLink() { try { if (isDesktop) await renderDesktopLink(); else await renderPhoneLink(); } catch (e) { toast(nice(e)); } }
 async function renderDesktopLink() {
   $('l-title').textContent = 'Phone';
   const info = await invoke('pairing_info');
   $('l-body').textContent = '';
-  const b = box('<b>Pair a phone</b><p>On the phone open Fleet, tap ⇄ and scan this QR code. You only do this once; the phone stays paired until you unpair or delete the app.</p>' +
-    '<div class="qr">' + info.qr + '</div><p style="text-align:center">or enter this code:</p><p>Address: <b>' + esc(info.ips.join('  or  ')) + '</b></p><div class="code">' + esc(info.code) + '</div>');
+  const b = box('<b>Pair a phone</b><p>On the phone open Fleet, tap the link icon and scan this code. You only do this once.</p>' +
+    '<div class="qr">' + info.qr + '</div><p style="text-align:center">or enter this code on the phone</p><p>Address: <b>' + esc(info.ips.join('  or  ')) + '</b></p><div class="code">' + esc(info.code) + '</div>');
   btn(b, 'New code', async () => { await invoke('new_code'); renderLink(); });
   if (!info.phones.length) box('<p>No phones paired yet.</p>');
   for (const ph of info.phones) {
@@ -227,16 +376,16 @@ async function renderDesktopLink() {
     btn(c, 'Mirror and control the screen', async () => {
       const serial = ph.adb || '';
       if (!serial) return toast('Set up screen control first');
-      try { await invoke('adb_connect', { serial }); await invoke('mirror', { serial }); toast('Opening the phone window…'); } catch (e) { toast(String(e), 6000); }
+      try { await invoke('adb_connect', { serial }); await invoke('mirror', { serial }); toast('Opening the phone window…'); } catch (e) { toast(nice(e), 6000); }
     }, 'pri');
     btn(c, 'Set up screen control (Wireless debugging)', () => {
-      toast('On the phone: Settings › Developer options › Wireless debugging › Pair device with pairing code', 9000);
+      toast('On the phone: Settings › Developer options › Wireless debugging › Pair device with pairing code', 9000, '');
       ask('Pair with Wireless debugging', [['Phone address', ph.ip, 'text'], ['Pairing port (from the pairing dialog)', '', 'numeric'], ['Pairing code', '', 'numeric'], ['Connect port (main Wireless debugging screen)', '', 'numeric']], 'Pair and connect', async ([host, pp, code, cp]) => {
-        try { const serial = await invoke('adb_setup', { host, pairPort: pp, code, connectPort: cp }); await invoke('set_phone_adb', { token: ph.token, serial }); toast('Screen control is ready'); renderLink(); } catch (e) { toast(String(e), 8000); }
+        try { const serial = await invoke('adb_setup', { host, pairPort: pp, code, connectPort: cp }); await invoke('set_phone_adb', { token: ph.token, serial }); toast('Screen control is ready'); renderLink(); } catch (e) { toast(nice(e), 8000); }
       });
     });
     btn(c, 'Change connect address…', () => ask('ADB address (ip:port)', [['ip:port', ph.adb]], 'Save', async ([v]) => { await invoke('set_phone_adb', { token: ph.token, serial: v }); renderLink(); }));
-    btn(c, 'Send text to the phone', () => ask('Send to ' + ph.name, [['Text']], 'Send', async ([t]) => { if (t) { await invoke('send_to_phone', { token: ph.token, text: t }); toast('Queued. The phone gets it while Fleet is open.'); } }));
+    btn(c, 'Send text to the phone', () => ask('Send to ' + ph.name, [['Text']], 'Send', async ([t]) => { if (t) { await invoke('send_to_phone', { token: ph.token, text: t }); toast('Queued. The phone gets it while Fleet is open.', 3500, ''); } }));
     btn(c, 'Unpair', async () => { await invoke('forget_phone', { token: ph.token }); renderLink(); });
   }
 }
@@ -246,19 +395,19 @@ async function renderPhoneLink() {
   $('l-body').textContent = '';
   if (dl) {
     const b = box('<b>Paired with ' + esc(dl.name) + '</b><p>' + esc(dl.host) + ':' + dl.port + '</p><p>Keep Fleet open to receive text sent from the computer. Screen control is set up on the computer.</p>');
-    btn(b, 'Add the computer’s machines here', async () => {
+    btn(b, 'Copy the computer’s machines here', async () => {
       try {
         const list = await invoke('desktop_devices'); let n = 0;
         for (const d of list) {
           if (devices.some((x) => x.host === d.host && x.name === d.name)) continue;
           d.id = ''; await invoke('save_device', { device: d }); n++;
         }
-        await load(); toast(n + ' added. Passwords are not copied, so add them in each machine.', 6000);
-      } catch (e) { toast(String(e), 6000); }
+        await load(); toast(n + ' added. Passwords are not copied, Fleet asks for them when you connect.', 6000, '');
+      } catch (e) { toast(nice(e), 6000); }
     }, 'pri');
     btn(b, 'Unpair', async () => { await invoke('unpair_desktop'); startInbox(); renderLink(); });
   } else {
-    const b = box('<b>Pair with a computer</b><p>Open Fleet on the computer, tap ⇄, and scan the QR code. You only pair once.</p>');
+    const b = box('<b>Pair with a computer</b><p>Open Fleet on the computer, click the link icon, and scan the code it shows. You only pair once.</p>');
     btn(b, 'Scan QR code', scanAny, 'pri');
     b.insertAdjacentHTML('beforeend', '<p style="margin-top:14px">Or enter it by hand:</p>');
     const h = document.createElement('input'); h.placeholder = 'Computer address, e.g. 192.168.1.157'; h.autocapitalize = 'none'; b.appendChild(h);
@@ -268,59 +417,16 @@ async function renderPhoneLink() {
   if (dl) notifBox();
 }
 async function doPair(hosts, code) {
-  try { const name = await invoke('pair_with', { hosts, port: null, code }); toast('Paired with ' + name); startInbox(); renderLink(); }
-  catch (e) { toast(String(e), 6000); }
-}
-let scanning = false;
-async function scanAny() {
-  const bs = T.barcodeScanner;
-  if (!bs) return toast('QR scanning is not available here');
-  try {
-    let p = await bs.checkPermissions(); if (p !== 'granted') p = await bs.requestPermissions();
-    if (p !== 'granted') return toast('Camera permission is needed to scan');
-    scanning = true; document.body.classList.add('scanning'); $('scanbar').hidden = false;
-    const r = await bs.scan({ windowed: true, formats: ['QR_CODE'] });
-    stopScan();
-    await handleScan(r.content);
-  } catch (e) { stopScan(); if (!/cancel/i.test(String(e))) toast('Scan failed: ' + e); }
-}
-function stopScan() { scanning = false; document.body.classList.remove('scanning'); $('scanbar').hidden = true; }
-$('scancancel').onclick = async () => { try { await T.barcodeScanner.cancel(); } catch {} stopScan(); };
-const scanQr = scanAny;
-async function handleScan(text) {
-  text = (text || '').trim();
-  if (text.startsWith('fleet://pair')) {
-    const u = new URL(text.replace('fleet://', 'http://'));
-    return doPair((u.searchParams.get('h') || '').split(',').filter(Boolean), u.searchParams.get('c') || '');
-  }
-  if (text.startsWith('fleet://add')) {
-    const q = new URL(text.replace('fleet://', 'http://')).searchParams;
-    const kind = q.get('k') || 'Linux';
-    const nd = {
-      id: '', name: q.get('n') || '', host: q.get('h') || '', kind, group: q.get('g') === 'server' ? 'server' : 'pc',
-      ssh: q.get('s') !== '0', sshPort: parseInt(q.get('p')) || 22, user: q.get('u') || '', pass: '', key: '', hostKey: '',
-      ctrlUrl: q.get('c') || '', mac: q.get('m') || '', statusPort: 0,
-    };
-    if (!nd.host) return toast('That QR code has no address');
-    const old = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort);
-    if (old) { toast('Already added. Opening it.'); return edit(old); }
-    tab = nd.group; store.set('fleetTab', tab); render();
-    edit(null); const e = f();
-    e.name.value = nd.name; e.host.value = nd.host; e.kind.value = nd.kind === 'Server' ? 'Linux' : nd.kind; e.group.value = nd.group;
-    e.ssh.checked = nd.ssh; e.sshPort.value = nd.sshPort; e.user.value = nd.user; e.ctrlUrl.value = nd.ctrlUrl; e.mac.value = nd.mac; sshVis();
-    $('e-title').textContent = 'Added from QR';
-    toast('Details filled in. Add the password (or a key) and tap Save.', 6000);
-    return;
-  }
-  toast('That is not a Fleet QR code');
+  try { const name = await invoke('pair_with', { hosts, port: null, code }); toast('Paired with ' + name, 3500, ''); startInbox(); openLink(); }
+  catch (e) { toast('Pairing failed: ' + nice(e), 6000); }
 }
 function notifBox() {
   const N = window.FleetNative; if (!N) return;
   const b = box('<b>Show phone notifications on the computer</b>');
   const on = N.notifAccess();
-  b.insertAdjacentHTML('beforeend', '<p>' + (on ? 'Notification access is on.' : 'Needs Notification access: tap below, then switch on Fleet.') + '</p>');
+  b.insertAdjacentHTML('beforeend', '<p>' + (on ? 'Notification access is on.' : 'Needs notification access: tap below, then switch on Fleet.') + '</p>');
   if (!on) btn(b, 'Grant notification access', () => N.openNotifSettings(), 'pri');
-  btn(b, N.mirrorOn() ? 'Sending notifications: ON (tap to turn off)' : 'Sending notifications: OFF (tap to turn on)', () => { N.setMirror(!N.mirrorOn()); renderLink(); });
+  btn(b, N.mirrorOn() ? 'Sending notifications: on (tap to turn off)' : 'Sending notifications: off (tap to turn on)', () => { N.setMirror(!N.mirrorOn()); renderLink(); });
   b.insertAdjacentHTML('beforeend', '<p>Ongoing and private notifications are skipped.</p>');
 }
 function startInbox() {
@@ -335,32 +441,327 @@ function startInbox() {
 }
 $('linkbtn').onclick = openLink;
 $('l-back').onclick = () => { clearInterval(linkTimer); show('list'); };
-(async () => { isDesktop = await invoke('is_desktop'); if (!isDesktop) startInbox(); })();
 
-show('list'); load();
+// ---------- machine screen ----------
+let cur = null, mTimer = null, returnTo = null;
+const A = (method, params) => invoke('agent_call', { id: cur.id, method, params: params || null });
+const Asend = (method, params) => invoke('agent_send', { id: cur.id, method, params: params || null }).catch(() => {});
+function agentErr(e, d) {
+  const s = String((e && e.message) || e || ''), n = (d || cur || {}).name || (d || cur || {}).host || 'the machine';
+  if (!s.startsWith('AGENT:')) return nice(s);
+  const m = s.slice(6);
+  if (/pairing key|early eof|decryption|bad key|handshake/i.test(m)) return 'The pairing key does not match ' + n + '. Run fleet-qr on it and scan the code again.';
+  if (/refused/i.test(m)) return 'Fleet Agent is not running on ' + n + '. On it, run: fleet-agent install-service';
+  if (/timed out|unreachable|no route/i.test(m)) return 'Cannot reach ' + n + '. Check that it is on, and that you are on the same network or VPN.';
+  if (/lost/i.test(m)) return 'The connection to ' + n + ' was lost.';
+  return m;
+}
+const fmtB = (n) => (n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(0) + ' MB');
+const fmtUp = (s) => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m + 'm' : m + 'm'; };
+function card(title, action) {
+  const c = document.createElement('div'); c.className = 'mc';
+  c.innerHTML = '<h3><span></span></h3><div class="cb"></div>'; c.querySelector('h3 span').textContent = title;
+  if (action) { const b = document.createElement('button'); b.textContent = action[0]; b.onclick = action[1]; c.querySelector('h3').appendChild(b); }
+  $('m-body').appendChild(c); return { el: c, body: c.querySelector('.cb') };
+}
+const msgIn = (box, t) => { box.innerHTML = '<div class="empty-s"></div>'; box.firstChild.textContent = t; };
 
+function openMachine(d) {
+  cur = d; show('machine'); clearInterval(mTimer);
+  $('m-title').textContent = d.name || d.host;
+  const body = $('m-body'); body.textContent = ''; body.scrollTop = 0;
+  const st = status[d.id];
+  body.insertAdjacentHTML('beforeend', '<div class="mhead"><div class="ico">' + ico(groupOf(d) === 'server' ? 'server' : 'monitor') + '</div><div class="t"><div class="n"></div><div class="s"></div></div><div class="st ' + (st === true ? 'on' : st === false ? 'off' : '') + '"><i></i>' + (st === true ? 'Online' : st === false ? 'Offline' : '…') + '</div></div>');
+  body.querySelector('.n').textContent = d.name || d.host; body.querySelector('.s').textContent = d.host;
+  const tiles = document.createElement('div'); tiles.className = 'tiles'; body.appendChild(tiles);
+  const tile = (icon, title, sub, fn, cls, off) => { const b = document.createElement('button'); b.className = 'tile ' + (cls || ''); b.innerHTML = ico(icon) + '<b></b><span></span>'; b.querySelector('b').textContent = title; b.querySelector('span').textContent = sub; if (off) b.disabled = true; b.onclick = fn; tiles.appendChild(b); };
+  const hasAgent = !!d.agentKey;
+  tile('monitor', 'Screen', hasAgent ? 'See and control' : 'Needs Fleet Agent', () => openViewer(d), 'pri', !hasAgent);
+  tile('terminal', 'Terminal', d.ssh ? 'SSH' : 'SSH is off', () => { returnTo = () => openMachine(d); startTerm(d); }, '', !d.ssh);
+  if (st === false && d.mac) tile('power', 'Wake up', 'Wake-on-LAN', () => wake(d));
+  if (d.ctrlUrl) tile('globe', 'Remote link', d.ctrlUrl.split('://')[0], () => openCtrl(d));
+  if (!hasAgent) {
+    body.insertAdjacentHTML('beforeend', '<div class="banner"><b>Set up Fleet Agent on this machine</b><p>It adds the screen with mouse and keyboard, power, sound, files and more. On the machine, run:</p><code>fleet-agent install-service</code><code>fleet-qr</code><p>Then scan the code it shows.</p></div>');
+    if (isMobile()) { const b = document.createElement('button'); b.className = 'btn pri'; b.textContent = 'Scan the QR code'; b.onclick = scanAny; body.querySelector('.banner').appendChild(b); }
+    return;
+  }
+  buildControls(d);
+  mTimer = setInterval(() => { if (!$('machine').hidden && !document.hidden) { loadStats(); loadMedia(); } }, 5000);
+}
+let statsBox = null, mediaBox = null;
+function buildControls() {
+  statsBox = card('This machine').body; loadStats();
+  powerCard(); soundCard(); mediaCard(); brightnessCard(); awakeCard(); procsCard(); filesCard();
+}
+async function loadStats() {
+  const box = statsBox; if (!box) return;
+  try {
+    const s = await A('stats'), memU = s.memTotal - s.memFree, disk = (s.disks || [])[0];
+    const stat = (v, l, p) => '<div class="stat"><b>' + v + '</b><span>' + l + '</span>' + (p != null ? '<div class="bar-s"><i style="width:' + Math.min(100, Math.max(2, p)) + '%"></i></div>' : '') + '</div>';
+    box.innerHTML = '<div class="stats">' + stat(Math.round(s.cpu) + '%', 'Processor · ' + s.cores + ' cores', s.cpu) + stat(fmtB(memU), 'Memory of ' + fmtB(s.memTotal), memU / s.memTotal * 100) +
+      (disk ? stat(fmtB(disk.free), 'Free of ' + fmtB(disk.total), 100 - disk.free / disk.total * 100) : '') + (s.temp != null ? stat(Math.round(s.temp) + '°C', 'Temperature', s.temp) : stat(fmtUp(s.uptime), 'Uptime')) + '</div>' +
+      '<div class="sub2"></div>';
+    box.querySelector('.sub2').textContent = s.os + ' · up ' + fmtUp(s.uptime) + ' · load ' + (s.load || []).map((x) => x.toFixed(1)).join(' ') + (s.battery && s.battery.percent != null ? ' · battery ' + s.battery.percent + '% ' + (s.battery.status || '') : '');
+  } catch (e) { if (!box.querySelector('.stats')) msgIn(box, agentErr(e)); }
+}
+function powerCard() {
+  const c = card('Power'); const g = document.createElement('div'); g.className = 'row4'; c.body.appendChild(g);
+  const act = (label, icon, action, warn, ask) => {
+    const b = document.createElement('button'); b.className = 'pb' + (warn ? ' warn' : ''); b.innerHTML = ico(icon) + '<span></span>'; b.querySelector('span').textContent = label; g.appendChild(b);
+    const go = async () => { try { await A('power', { action }); toast(label + ' sent', 3000, ''); } catch (e) { toast(agentErr(e), 6000); } };
+    b.onclick = () => (ask ? sheet(ask + ' ' + (cur.name || cur.host) + '?', [[label, go, 'danger', icon]], warn ? 'Are you sure?' : '') : go());
+  };
+  act('Lock', 'lock', 'lock'); act('Sleep', 'moon', 'sleep', false, 'Put to sleep');
+  act('Restart', 'restart', 'restart', true, 'Restart'); act('Shut down', 'power', 'shutdown', true, 'Shut down');
+}
+async function soundCard() {
+  const c = card('Sound');
+  try {
+    const v = await A('audio.get');
+    c.body.innerHTML = '<div class="slr"><button id="vm">−</button><input id="vr" type="range" min="0" max="100"><button id="vp">+</button><span class="v" id="vv"></span></div><div class="swr" style="margin-top:14px"><span>Mute</span><label class="f sw" style="border:0;padding:0;min-height:0"><input type="checkbox" id="vmute"></label></div>';
+    const r = c.body.querySelector('#vr'), lab = c.body.querySelector('#vv'), mu = c.body.querySelector('#vmute');
+    const show_ = (x) => { if (x.volume != null) { r.value = x.volume; lab.textContent = x.volume + '%'; } mu.checked = !!x.muted; };
+    show_(v); let t = null;
+    r.oninput = () => { lab.textContent = r.value + '%'; clearTimeout(t); t = setTimeout(async () => { try { show_(await A('audio.set', { volume: +r.value })); } catch (e) { toast(agentErr(e)); } }, 120); };
+    c.body.querySelector('#vm').onclick = async () => { try { show_(await A('audio.set', { delta: -5 })); } catch (e) { toast(agentErr(e)); } };
+    c.body.querySelector('#vp').onclick = async () => { try { show_(await A('audio.set', { delta: 5 })); } catch (e) { toast(agentErr(e)); } };
+    mu.onchange = async () => { try { show_(await A('audio.set', { mute: mu.checked })); } catch (e) { toast(agentErr(e)); } };
+  } catch (e) { msgIn(c.body, /No sound/.test(String(e)) ? 'No sound system found on this machine.' : agentErr(e)); }
+}
+function mediaCard() { const c = card('Now playing'); mediaBox = c.body; loadMedia(); }
+async function loadMedia() {
+  const box = mediaBox; if (!box || !cur) return;
+  try {
+    const list = await A('media.get'); const p = list.find((x) => x.status === 'Playing') || list[0];
+    if (!p) return msgIn(box, 'Nothing is playing. Open a media player on the machine.');
+    box.innerHTML = '<div class="media"><div class="t"><div class="n"></div><div class="s"></div></div><button data-c="previous">⏮</button><button data-c="playpause">' + (p.status === 'Playing' ? '⏸' : '▶') + '</button><button data-c="next">⏭</button></div>';
+    box.querySelector('.n').textContent = p.title || p.app; box.querySelector('.s').textContent = (p.artist ? p.artist + ' · ' : '') + p.app + ' · ' + p.status;
+    for (const b of box.querySelectorAll('button')) b.onclick = async () => { try { await A('media.cmd', { cmd: b.dataset.c, player: p.name }); loadMedia(); } catch (e) { toast(agentErr(e)); } };
+  } catch (e) { msgIn(box, agentErr(e)); }
+}
+async function brightnessCard() {
+  let v; try { v = await A('brightness.get'); } catch { return; }
+  const c = card('Screen brightness');
+  c.body.innerHTML = '<div class="slr"><button id="bm">−</button><input id="br" type="range" min="1" max="100"><button id="bp">+</button><span class="v" id="bv"></span></div>';
+  const r = c.body.querySelector('#br'), lab = c.body.querySelector('#bv'); r.value = v.percent; lab.textContent = v.percent + '%'; let t = null;
+  const set = async (p) => { try { const x = await A('brightness.set', p); r.value = x.percent; lab.textContent = x.percent + '%'; } catch (e) { toast(agentErr(e)); } };
+  r.oninput = () => { lab.textContent = r.value + '%'; clearTimeout(t); t = setTimeout(() => set({ percent: +r.value }), 150); };
+  c.body.querySelector('#bm').onclick = () => set({ delta: -10 }); c.body.querySelector('#bp').onclick = () => set({ delta: 10 });
+}
+async function awakeCard() {
+  const c = card('Keep awake'); let on = false;
+  try { on = (await A('awake.get')).on; } catch (e) { return msgIn(c.body, agentErr(e)); }
+  c.body.innerHTML = '<div class="swr"><span>Keep this machine awake<small>Stops sleep and screen blanking until you turn it off.</small></span><label class="f sw" style="border:0;padding:0;min-height:0"><input type="checkbox"></label></div>';
+  const sw = c.body.querySelector('input'); sw.checked = on;
+  sw.onchange = async () => { try { sw.checked = (await A('awake.set', { on: sw.checked })).on; } catch (e) { sw.checked = !sw.checked; toast(agentErr(e), 6000); } };
+}
+function procsCard() {
+  const c = card('Running programs', ['Refresh', () => load()]); const box = c.body;
+  const load = async () => {
+    msgIn(box, 'Loading…');
+    try {
+      const list = (await A('procs')).slice(0, 12); box.innerHTML = '<div class="plist"></div>'; const pl = box.firstChild;
+      for (const p of list) {
+        const r = document.createElement('div'); r.className = 'pr'; r.innerHTML = '<span class="pn"></span><span class="pm"></span>';
+        r.querySelector('.pn').textContent = p.name; r.querySelector('.pm').textContent = Math.round(p.cpu) + '% · ' + fmtB(p.rss); pl.appendChild(r);
+        r.onclick = () => sheet(p.name, p.mine ? [['Close it', () => kill(p, false), '', 'power'], ['Force quit', () => kill(p, true), 'danger', 'trash']] : [['Owned by ' + p.user + ', cannot stop it from here', null]], 'Process ' + p.pid);
+      }
+    } catch (e) { msgIn(box, agentErr(e)); }
+  };
+  const kill = async (p, force) => { try { await A('proc.kill', { pid: p.pid, force }); toast(p.name + ' stopped', 3000, ''); setTimeout(load, 600); } catch (e) { toast(agentErr(e)); } };
+  load();
+}
+function filesCard() {
+  let path = '~';
+  const c = card('Files', ['New folder', () => ask('New folder', [['Name']], 'Create', async ([n]) => { if (n) { try { await A('fs.mkdir', { path: path.replace(/\/$/, '') + '/' + n }); go(path); } catch (e) { toast(agentErr(e)); } } })]); const box = c.body;
+  const go = async (p) => {
+    try {
+      const r = await A('fs.list', { path: p }); path = r.path;
+      box.innerHTML = '<div class="crumb"></div><div class="flist"></div>'; box.querySelector('.crumb').textContent = r.path; const fl = box.querySelector('.flist');
+      const row = (icon, name, meta, fn, file) => { const x = document.createElement('div'); x.className = 'fr' + (file ? ' file' : ''); x.innerHTML = ico(icon) + '<span class="fn"></span><span class="fm"></span>'; x.querySelector('.fn').textContent = name; x.querySelector('.fm').textContent = meta; x.onclick = fn; fl.appendChild(x); };
+      if (r.parent) row('back', 'Up', '', () => go(r.parent));
+      for (const it of r.items.slice(0, 300)) {
+        const full = r.path.replace(/\/$/, '') + '/' + it.n;
+        if (it.d) row('folder', it.n, '', () => go(full));
+        else row('file', it.n, fmtB(it.s), () => sheet(it.n, [['Download', () => download(full, it.n, it.s), '', 'download'], ['Delete', () => sheet('Delete ' + it.n + '?', [['Delete for good', async () => { try { await A('fs.rm', { path: full }); go(path); } catch (e) { toast(agentErr(e)); } }, 'danger', 'trash']], 'This cannot be undone.'), 'danger', 'trash']], fmtB(it.s)), true);
+      }
+      if (!r.items.length) fl.innerHTML = '<div class="empty-s">Empty folder</div>';
+    } catch (e) { msgIn(box, agentErr(e) || String(e)); }
+  };
+  go('~');
+}
+async function download(path, name, size) {
+  const N = window.FleetNative, native = !!(N && N.saveBegin);
+  if (native && !N.saveBegin(name)) return toast('Could not create the file in Downloads.');
+  let off = 0, first = true, ok = false, where = '';
+  try {
+    for (;;) {
+      toast('Downloading ' + name + (size ? ' · ' + Math.min(100, Math.round(off / size * 100)) + '%' : ''), 60000, '');
+      const r = await A('fs.read', { path, offset: off, len: 524288 });
+      const n = Math.floor(r.data.length / 4 * 3) - (r.data.endsWith('==') ? 2 : r.data.endsWith('=') ? 1 : 0);
+      if (native) { if (!N.saveChunk(r.data)) throw new Error('Could not write the file'); } else where = await invoke('save_chunk', { name, data: r.data, first });
+      first = false; off += n; if (r.eof || n === 0) break;
+    }
+    ok = true;
+  } catch (e) { toast('Download failed: ' + agentErr(e), 6000); }
+  if (native) where = N.saveEnd(ok);
+  if (ok) toast('Saved to ' + (where || 'Downloads'), 5000, '');
+}
+$('m-back').onclick = () => { clearInterval(mTimer); show('list'); load(); };
+$('m-edit').onclick = () => { clearInterval(mTimer); edit(cur); };
+
+// ---------- remote desktop viewer ----------
+const vw = { canvas: null, ctx: null, bmp: null, rect: null, mods: {}, drag: false, ptrs: new Map(), params: { maxw: 1280, fps: 15, quality: 55 }, busy: false, latest: null, shown: false, d: null };
+const SYM = { esc: 0xff1b, tab: 0xff09, enter: 0xff0d, bksp: 0xff08, del: 0xffff, left: 0xff51, up: 0xff52, right: 0xff53, down: 0xff54, home: 0xff50, end: 0xff57, pgup: 0xff55, pgdn: 0xff56, f5: 0xffc2, f11: 0xffc8 };
+const MODSYM = { ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, super: 0xffeb };
+const KEYMAP = { Backspace: 'bksp', Enter: 'enter', Tab: 'tab', Escape: 'esc', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pgup', PageDown: 'pgdn', Delete: 'del', F5: 'f5', F11: 'f11' };
+function vmsg(html, spinner) { const m = $('v-msg'); m.innerHTML = (spinner ? '<div class="spin"></div>' : '') + html; m.hidden = false; return m; }
+function vdraw() {
+  const st = $('v-stage'), cv = vw.canvas, dpr = window.devicePixelRatio || 1, w = st.clientWidth, h = st.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const ctx = vw.ctx; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h);
+  if (!vw.bmp) return;
+  const s = Math.min(w / vw.bmp.width, h / vw.bmp.height), dw = vw.bmp.width * s, dh = vw.bmp.height * s, dx = (w - dw) / 2, dy = (h - dh) / 2;
+  vw.rect = { x: dx, y: dy, w: dw, h: dh }; ctx.drawImage(vw.bmp, dx, dy, dw, dh);
+}
+function onFrame(buf) { vw.latest = buf; if (!vw.busy) pump(); }
+async function pump() {
+  vw.busy = true;
+  while (vw.latest) {
+    const b = vw.latest; vw.latest = null;
+    const u8 = b instanceof ArrayBuffer ? new Uint8Array(b) : Array.isArray(b) ? Uint8Array.from(b) : new Uint8Array(b.buffer || b);
+    try { const bmp = await createImageBitmap(new Blob([u8.subarray(4)], { type: 'image/jpeg' })); if (vw.bmp) vw.bmp.close(); vw.bmp = bmp; vdraw(); if (!vw.shown) { vw.shown = true; $('v-msg').hidden = true; } } catch {}
+  }
+  vw.busy = false;
+}
+async function openViewer(d) {
+  clearInterval(mTimer); cur = d; vw.d = d; vw.shown = false; vw.bmp = null; vw.mods = {}; vw.drag = false;
+  for (const b of $('v-keys').querySelectorAll('button')) b.classList.remove('on');
+  show('viewer'); $('v-title').textContent = d.name || d.host;
+  vw.canvas = $('v-canvas'); vw.ctx = vw.canvas.getContext('2d'); vdraw();
+  vmsg('<h3>Connecting to ' + esc(d.name || d.host) + '…</h3><p>If the machine asks to share its screen, allow it there. That is only needed the first time.</p>', true);
+  try {
+    const ch = new T.core.Channel(); ch.onmessage = onFrame; vw.ch = ch;
+    await invoke('agent_sink', { id: d.id, onFrame: ch });
+    await A('screen.start', vw.params);
+    if (!isMobile()) setTimeout(() => $('v-text').focus(), 100);
+  } catch (e) {
+    const m = vmsg('<h3>Can’t show the screen</h3><p></p><button class="btn pri" id="v-retry">Try again</button><button class="btn ghost" id="v-x">Back</button>');
+    m.querySelector('p').textContent = agentErr(e, d); m.querySelector('#v-retry').onclick = () => openViewer(d); m.querySelector('#v-x').onclick = closeViewer;
+  }
+}
+async function closeViewer() {
+  try { await A('screen.stop'); } catch {}
+  vw.ch = null; vw.bmp = null; $('v-text').blur();
+  openMachine(vw.d);
+}
+function sendMove(n) { vw.pm = n; if (!vw.raf) vw.raf = requestAnimationFrame(() => { vw.raf = 0; Asend('in.move', { x: vw.pm.x, y: vw.pm.y }); }); }
+function norm(e) {
+  const r = vw.canvas.getBoundingClientRect(), p = vw.rect || { x: 0, y: 0, w: r.width, h: r.height };
+  return { x: Math.min(1, Math.max(0, (e.clientX - r.left - p.x) / p.w)), y: Math.min(1, Math.max(0, (e.clientY - r.top - p.y) / p.h)) };
+}
+function setMod(m, on) { vw.mods[m] = on; const b = $('v-keys').querySelector('[data-m="' + m + '"]'); if (b) b.classList.toggle('on', on); }
+function pressKey(sym) {
+  const mods = Object.keys(vw.mods).filter((k) => vw.mods[k]);
+  for (const m of mods) Asend('in.key', { sym: MODSYM[m], down: true });
+  Asend('in.key', { sym, down: true }); Asend('in.key', { sym, down: false });
+  for (const m of mods.reverse()) { Asend('in.key', { sym: MODSYM[m], down: false }); setMod(m, false); }
+}
+function typeText(t) {
+  if (Object.values(vw.mods).some(Boolean)) { for (const ch of t) pressKey(ch.codePointAt(0) < 0x7f ? ch.codePointAt(0) : 0x01000000 + ch.codePointAt(0)); }
+  else Asend('in.text', { text: t });
+}
+(function viewerInit() {
+  const c = $('v-canvas');
+  c.oncontextmenu = (e) => e.preventDefault();
+  c.onpointerdown = (e) => {
+    c.setPointerCapture(e.pointerId); const n = norm(e);
+    if (e.pointerType === 'mouse') { sendMove(n); Asend('in.btn', { b: e.button === 2 ? 273 : e.button === 1 ? 274 : 272, down: true }); return; }
+    vw.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: Date.now(), moved: false, long: false });
+    if (vw.ptrs.size === 1) {
+      sendMove(n); if (vw.drag) { Asend('in.btn', { b: 272, down: true }); vw.dragging = true; }
+      clearTimeout(vw.lp);
+      vw.lp = setTimeout(() => { const p = [...vw.ptrs.values()][0]; if (p && !p.moved && vw.ptrs.size === 1 && !vw.drag) { p.long = true; Asend('in.btn', { b: 273, down: true }); Asend('in.btn', { b: 273, down: false }); if (navigator.vibrate) navigator.vibrate(15); } }, 550);
+    } else { clearTimeout(vw.lp); for (const p of vw.ptrs.values()) p.moved = true; }
+  };
+  c.onpointermove = (e) => {
+    if (e.pointerType === 'mouse') { sendMove(norm(e)); return; }
+    const p = vw.ptrs.get(e.pointerId); if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+    if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 10) p.moved = true;
+    if (vw.ptrs.size === 1) { if (p.moved || vw.drag) sendMove(norm(e)); }
+    else if (vw.ptrs.size === 2) Asend('in.scroll', { dx: -dx * 0.4, dy: -dy * 0.4 });
+  };
+  const up = (e) => {
+    if (e.pointerType === 'mouse') { Asend('in.btn', { b: e.button === 2 ? 273 : e.button === 1 ? 274 : 272, down: false }); return; }
+    const p = vw.ptrs.get(e.pointerId); clearTimeout(vw.lp);
+    if (p && vw.ptrs.size === 1) {
+      if (vw.dragging) { Asend('in.btn', { b: 272, down: false }); vw.dragging = false; }
+      else if (!p.moved && !p.long && Date.now() - p.t0 < 400 && e.type === 'pointerup') { Asend('in.btn', { b: 272, down: true }); Asend('in.btn', { b: 272, down: false }); }
+    }
+    vw.ptrs.delete(e.pointerId);
+  };
+  c.onpointerup = up; c.onpointercancel = up;
+  c.onwheel = (e) => { e.preventDefault(); Asend('in.scroll', { dx: e.deltaX * 0.5, dy: e.deltaY * 0.5 }); };
+  window.addEventListener('resize', () => { if (!$('viewer').hidden) vdraw(); });
+  const t = $('v-text');
+  t.addEventListener('beforeinput', (ev) => {
+    ev.preventDefault(); const it = ev.inputType;
+    if (/^insert(Text|CompositionText|ReplacementText)$/.test(it)) { if (ev.data) typeText(ev.data); }
+    else if (it === 'insertLineBreak' || it === 'insertParagraph') pressKey(SYM.enter);
+    else if (it === 'deleteContentBackward') pressKey(SYM.bksp);
+    else if (it === 'deleteContentForward') pressKey(SYM.del);
+  });
+  t.addEventListener('keydown', (ev) => {
+    const named = KEYMAP[ev.key];
+    if (named) { ev.preventDefault(); for (const [k, m] of [['ctrlKey', 'ctrl'], ['altKey', 'alt'], ['shiftKey', 'shift'], ['metaKey', 'super']]) if (ev[k]) vw.mods[m] = true; pressKey(SYM[named]); return; }
+    if (ev.key.length === 1 && (ev.ctrlKey || ev.altKey || ev.metaKey)) {
+      ev.preventDefault(); for (const [k, m] of [['ctrlKey', 'ctrl'], ['altKey', 'alt'], ['metaKey', 'super']]) if (ev[k]) vw.mods[m] = true; pressKey(ev.key.codePointAt(0));
+    }
+  });
+  for (const b of $('v-keys').querySelectorAll('button')) {
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.onclick = () => {
+      if (b.dataset.k) pressKey(SYM[b.dataset.k]);
+      else if (b.dataset.m) setMod(b.dataset.m, !vw.mods[b.dataset.m]);
+      else if (b.id === 'vk-kbd') { if (document.activeElement === t) t.blur(); else t.focus(); }
+      else if (b.id === 'vk-drag') { vw.drag = !vw.drag; b.classList.toggle('on', vw.drag); toast(vw.drag ? 'Drag mode: moving your finger now drags' : 'Drag mode off', 2200, ''); }
+    };
+  }
+  $('v-close').onclick = closeViewer;
+  $('v-quality').onclick = () => {
+    const set = (maxw, fps, quality, label) => async () => { vw.params = { maxw, fps, quality }; try { await A('screen.stop'); } catch {} openViewer(vw.d); toast(label, 2000, ''); };
+    sheet('Picture quality', [['Fast (best on slow Wi-Fi)', set(960, 12, 40, 'Fast')], ['Balanced', set(1280, 15, 55, 'Balanced')], ['Sharp', set(1920, 15, 72, 'Sharp')]], 'Applies right away.');
+  };
+})();
 
 // ---------- intro ----------
 function intro(first) {
-  const mobile = !!T.barcodeScanner;
+  const mobile = isMobile();
   const slides = [
-    ['🛰️', 'Welcome to Fleet', '<p>One app for all your computers and servers.</p><p>See which are online, open a terminal, wake a sleeping PC, or jump into remote desktop, from your phone or your computer.</p>'],
-    ['📷', 'Add a machine with a QR code', '<div class="step"><b>1</b><span>On the machine, open a terminal and run:</span></div><code>fleet-qr</code><div class="step"><b>2</b><span>' + (mobile ? 'Here, tap + then Scan a QR code and point the camera at the terminal.' : 'On your phone, open Fleet, tap + and scan the code it shows.') + '</span></div><div class="step"><b>3</b><span>Check the details, enter the password once, tap Save.</span></div><p class="dim" style="font-size:14px">The QR code never contains passwords. Don’t have <i>fleet-qr</i> yet? See the last page.</p>'],
-    ['🗂️', 'Two tabs', '<p><b>Personal computers</b> are your desktops and laptops.</p><p><b>Servers</b> are the machines that run all the time.</p><p>fleet-qr picks the right tab for you, and you can change it on any machine under Edit.</p>'],
-    ['⇄', 'Connect phone and computer', '<p>Install Fleet on your computer too, then tap ⇄ on both to pair once with a QR code.</p><p>After that the phone can show its notifications on the computer, receive text from it, and be mirrored and controlled from the computer’s screen.</p>'],
-    ['💻', 'Install on Linux', '<p>Personal computer (app + fleet-qr):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash</code><p>Server (just fleet-qr, no screen needed):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server</code><p class="dim" style="font-size:14px">Needs the GitHub CLI logged in, because the repo is private. Tap a command to select it.</p>'],
+    ['layers', 'All your machines, one app', '<p>See what is online, open a terminal, wake a sleeping PC, and see and control its screen, from your phone or your computer.</p>'],
+    ['monitor', 'Control it from here', '<p>Fleet Agent runs on each machine and gives you the screen with mouse and keyboard, power (lock, sleep, restart, shut down), volume and media, brightness, keep-awake, running programs and files.</p><p>It is built into Fleet, so you need no other remote-desktop app. Everything is encrypted with a key from the QR code.</p>'],
+    ['scan', 'Add a machine with a QR code', '<div class="step"><em>1</em><span>On the machine, open a terminal and run:</span></div><code>fleet-qr</code><div class="step"><em>2</em><span>' + (mobile ? 'Here, tap Add, then Scan a QR code, and point the camera at the terminal.' : 'On your phone, open Fleet and tap Add, then scan the code.') + '</span></div><div class="step"><em>3</em><span>Check the details and tap Save. Fleet asks for the password when you first connect.</span></div>'],
+    ['monitor', 'Computers and servers', '<p><b>Computers</b> are your desktops and laptops. <b>Servers</b> are the machines that stay on all the time.</p><p>fleet-qr puts each one in the right tab, and you can move it any time under Edit.</p>'],
+    ['phone', 'Connect phone and computer', '<p>Install Fleet on your computer too, then tap the link icon on both to pair once.</p><p>After that your phone’s notifications can show on the computer, you can send text to the phone, and mirror and control its screen.</p>'],
+    ['download', 'Install on Linux', '<p>On a computer:</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash</code><p>On a server (no desktop libraries):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server</code><p class="small">Needs the GitHub CLI signed in, because the repo is private. Tap a command to select it.</p>'],
   ];
   let i = 0;
   const draw = () => {
-    const [ic, h, body] = slides[i];
-    $('slides').innerHTML = '<div class="big">' + ic + '</div><h2>' + h + '</h2>' + body;
+    const [ic, h, body] = slides[i], last = i === slides.length - 1;
+    $('slides').innerHTML = '<div class="art">' + ico(ic) + '</div><h2>' + h + '</h2>' + body;
     $('dots').innerHTML = slides.map((_, k) => '<i class="' + (k === i ? 'on' : '') + '"></i>').join('');
-    $('i-next').textContent = i === slides.length - 1 ? (first ? 'Get started' : 'Done') : 'Next';
-    $('i-skip').style.visibility = i === slides.length - 1 ? 'hidden' : 'visible';
+    $('i-next').textContent = last ? (first ? 'Get started' : 'Done') : 'Continue';
+    $('i-skip').hidden = last;
   };
   const done = () => { store.set('fleetIntro', '2'); show('list'); };
   $('i-next').onclick = () => { if (i < slides.length - 1) { i++; draw(); } else done(); };
   $('i-skip').onclick = done;
   draw(); show('intro');
 }
-if (store.get('fleetIntro') !== '2') intro(true);
+
+(async () => {
+  try { isDesktop = await invoke('is_desktop'); if (!isDesktop) startInbox(); } catch {}
+  show('list'); await load();
+  if (store.get('fleetIntro') !== '2') intro(true);
+})();

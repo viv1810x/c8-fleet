@@ -1,0 +1,26 @@
+[package]
+name = "fleet-agent"
+version = "0.3.0"
+edition = "2021"
+description = "Fleet Agent: the service that lets the Fleet app see and control this machine"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "process", "fs", "signal"] }
+snow = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+getrandom = "0.2"
+libc = "0.2"
+qrcode = { version = "0.14", default-features = false }
+fleet-proto = { path = "../fleet-proto" }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+
+[workspace]

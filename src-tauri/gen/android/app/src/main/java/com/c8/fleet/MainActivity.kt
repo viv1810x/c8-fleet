@@ -150,6 +150,9 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
+    fun filesPath(): String = c.filesDir.absolutePath
+
+    @JavascriptInterface
     fun shareStop() { c.startService(Intent(c, ShareService::class.java).setAction("stop")) }
 
     @JavascriptInterface

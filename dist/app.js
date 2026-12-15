@@ -453,7 +453,7 @@ function askShare() {
 }
 function startShare() {
   const N = window.FleetNative; if (!N || !N.shareStart) return toast('This works in the Android app.');
-  invoke('phone_share_run').then(() => toast('Screen sharing ended', 2500, '')).catch((e) => toast(nice(e), 7000));
+  invoke('phone_share_run', { dir: N.filesPath ? N.filesPath() : null }).then(() => toast('Screen sharing ended', 2500, '')).catch((e) => toast(nice(e), 7000));
   N.shareStart();
   if (!N.accessOn()) toast('Showing the screen. To let the computer also touch this phone, turn on Touch control in Fleet › Computer.', 8000, '');
 }
@@ -556,7 +556,7 @@ async function loadStats() {
   try {
     const s = await A('stats'), memU = s.memTotal - s.memFree, disk = (s.disks || [])[0];
     const stat = (v, l, p) => '<div class="stat"><b>' + v + '</b><span>' + l + '</span>' + (p != null ? '<div class="bar-s"><i style="width:' + Math.min(100, Math.max(2, p)) + '%"></i></div>' : '') + '</div>';
-    box.innerHTML = '<div class="stats">' + stat(Math.round(s.cpu) + '%', 'Processor · ' + s.cores + ' cores', s.cpu) + stat(fmtB(memU), 'Memory of ' + fmtB(s.memTotal), memU / s.memTotal * 100) +
+    box.innerHTML = '<div class="stats">' + stat(Math.round(s.cpu) + '%', 'Processor · ' + s.cores + ' cores' + (s.threads && s.threads !== s.cores ? ', ' + s.threads + ' threads' : ''), s.cpu) + stat(fmtB(memU), 'Memory of ' + fmtB(s.memTotal), memU / s.memTotal * 100) +
       (disk ? stat(fmtB(disk.free), 'Free of ' + fmtB(disk.total), 100 - disk.free / disk.total * 100) : '') + (s.temp != null ? stat(Math.round(s.temp) + '°C', 'Temperature', s.temp) : stat(fmtUp(s.uptime), 'Uptime')) + '</div>' +
       '<div class="sub2"></div>';
     invoke('agent_route', { id: cur.id }).then((r) => { const el = document.querySelector('#m-body .mhead .s'); if (el && cur) el.textContent = cur.host + (r === 'tunnel' ? ' · via tunnel' : r === 'relay' ? ' · via relay' : r === 'tailscale' ? ' · via Tailscale' : ''); }).catch(() => {});

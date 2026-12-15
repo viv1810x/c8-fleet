@@ -94,6 +94,29 @@ fn temperature() -> Option<f64> {
     best
 }
 
+/// Real cores (not hyper-threads): distinct (package, core) pairs from /proc/cpuinfo.
+fn physical_cores() -> usize {
+    let t = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let mut set = std::collections::HashSet::new();
+    let (mut pkg, mut core) = (String::new(), String::new());
+    for l in t.lines().chain(std::iter::once("")) {
+        if l.trim().is_empty() {
+            if !core.is_empty() {
+                set.insert((pkg.clone(), core.clone()));
+            }
+            pkg.clear();
+            core.clear();
+        } else if let Some((k, v)) = l.split_once(':') {
+            match k.trim() {
+                "physical id" => pkg = v.trim().into(),
+                "core id" => core = v.trim().into(),
+                _ => {}
+            }
+        }
+    }
+    if set.is_empty() { std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) } else { set.len() }
+}
+
 fn os_name() -> String {
     for l in std::fs::read_to_string("/etc/os-release").unwrap_or_default().lines() {
         if let Some(v) = l.strip_prefix("PRETTY_NAME=") {
@@ -137,7 +160,7 @@ pub async fn stats() -> R {
         }
     }
     Ok(json!({
-        "host": hostname(), "os": os_name(), "cpu": cpu, "cores": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+        "host": hostname(), "os": os_name(), "cpu": cpu, "cores": physical_cores(), "threads": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         "memTotal": g("MemTotal"), "memFree": g("MemAvailable"), "swapTotal": g("SwapTotal"), "swapFree": g("SwapFree"),
         "uptime": up, "load": load, "temp": temperature(), "battery": battery, "disks": disks,
     }))

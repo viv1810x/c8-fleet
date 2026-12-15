@@ -151,7 +151,7 @@ impl Drop for Guard {
 /// Connects this phone to the computer it is paired with and bridges the screen-capture service to it.
 /// Ends when either side stops.
 #[tauri::command]
-pub async fn phone_share_run(sh: State<'_, Link>) -> Result<(), String> {
+pub async fn phone_share_run(sh: State<'_, Link>, dir: Option<String>) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     if RUNNING.load(Ordering::SeqCst) {
         CANCEL.notify_waiters();
@@ -168,20 +168,22 @@ pub async fn phone_share_run(sh: State<'_, Link>) -> Result<(), String> {
     let _g = Guard;
     let sh = sh.inner().clone();
     tokio::select! {
-        r = phone_share_inner(sh) => r,
+        r = phone_share_inner(sh, dir.map(std::path::PathBuf::from)) => r,
         _ = CANCEL.notified() => Ok(()),
     }
 }
 
 static CANCEL: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLock::new(tokio::sync::Notify::new);
 
-async fn phone_share_inner(sh: Link) -> Result<(), String> {
+async fn phone_share_inner(sh: Link, dir: Option<std::path::PathBuf>) -> Result<(), String> {
+    // the capture service reads the token from its own files folder, so the phone tells us exactly where that is
+    let tokdir = dir.unwrap_or_else(|| sh.dir.clone());
     let desk = crate::link::read_desk_pub(&sh).ok_or("This phone is not paired with a computer")?;
     let key = key_from_string(&desk.key).ok_or("Pair this phone with the computer again (it needs a new key)")?;
 
     // private socket for the Kotlin side, protected by a token only this app can read
     let token = uuid::Uuid::new_v4().simple().to_string();
-    std::fs::write(sh.dir.join("share.token"), &token).map_err(|e| e.to_string())?;
+    std::fs::write(tokdir.join("share.token"), &token).map_err(|e| e.to_string())?;
     let listener = TcpListener::bind(LOOPBACK).await.map_err(|e| format!("Could not prepare screen sharing: {e}"))?;
 
     // reach the computer
@@ -278,6 +280,6 @@ async fn phone_share_inner(sh: Link) -> Result<(), String> {
     buf.extend_from_slice(stop.as_bytes());
     let _ = kw.write_all(&buf).await;
     reader.abort();
-    let _ = std::fs::remove_file(sh.dir.join("share.token"));
+    let _ = std::fs::remove_file(tokdir.join("share.token"));
     Ok(())
 }

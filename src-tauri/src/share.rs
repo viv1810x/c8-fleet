@@ -171,6 +171,7 @@ pub async fn phone_share_run(sh: State<'_, Link>) -> Result<(), String> {
     let _ = stream.set_nodelay(true);
     stream.write_all(phone_id(&key).as_bytes()).await.map_err(|e| e.to_string())?;
     let (mut tx, mut rx) = connect_stream(stream, &key, Duration::from_secs(8)).await.map_err(|_| "The computer did not accept this phone. Pair again if you reinstalled Fleet.".to_string())?;
+    let _ = tx.send(&Msg::Event { name: "log".into(), data: json!({"m": "Phone connected. Waiting for you to allow screen sharing on the phone."}) }).await;
 
     // wait for the screen-capture service
     let (ksock, _) = tokio::time::timeout(Duration::from_secs(120), listener.accept())

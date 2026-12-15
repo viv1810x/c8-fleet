@@ -39,9 +39,39 @@ struct ChanState {
 #[derive(Default)]
 pub struct Agents {
     conns: Mutex<HashMap<String, Arc<Conn>>>,
+    /// one at a time per machine while a connection is being made, so a burst of calls shares one connection
+    gates: Mutex<HashMap<String, Arc<AMutex<()>>>>,
+    /// where each machine's screen pictures go; kept here (not on the connection) so a reconnect never loses it
+    sinks: Mutex<HashMap<String, Channel<InvokeResponseBody>>>,
+}
+
+fn local_v4() -> Option<std::net::Ipv4Addr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    match s.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(v) => Some(v),
+        _ => None,
+    }
+}
+
+/// True when the machine's address is on the same home network as this device (same private /24 or 10.x / 172.16 / 192.168 block).
+fn same_network(host: &str) -> bool {
+    let (Some(me), Ok(them)) = (local_v4(), host.parse::<std::net::Ipv4Addr>()) else { return false };
+    if !them.is_private() || !me.is_private() {
+        return false;
+    }
+    let (a, b) = (me.octets(), them.octets());
+    a[0] == b[0] && a[1] == b[1] && (a[2] == b[2] || a[0] == 10)
 }
 
 async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Result<Arc<Conn>, String> {
+    if let Some(c) = ag.conns.lock().unwrap().get(id) {
+        if !c.dead.load(Ordering::Relaxed) {
+            return Ok(c.clone());
+        }
+    }
+    let gate = ag.gates.lock().unwrap().entry(id.to_string()).or_default().clone();
+    let _turn = gate.lock().await;
     if let Some(c) = ag.conns.lock().unwrap().get(id) {
         if !c.dead.load(Ordering::Relaxed) {
             return Ok(c.clone());
@@ -59,8 +89,10 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
     let pref = dev.remote.as_str();
     let ts = Some(dev.ts_host.trim().to_string()).filter(|t| !t.is_empty() && pref != "cloudflare");
     let (host, relay) = if pref == "tailscale" { (String::new(), None) } else { (host, relay) };
-    let remote = !host.is_empty() || relay.is_some() || ts.is_some();
-    let lan = connect((dev.host.as_str(), port), &key, Duration::from_millis(if remote { 2500 } else { 6000 })).await;
+    // On the same Wi-Fi as the machine only the direct connection is used, so nothing goes through a tunnel or the relay.
+    let at_home = same_network(dev.host.trim());
+    let remote = (!host.is_empty() || relay.is_some() || ts.is_some()) && !at_home;
+    let lan = connect((dev.host.as_str(), port), &key, Duration::from_millis(if at_home { 8000 } else if remote { 2500 } else { 6000 })).await;
     let (tx, mut rx, route) = match lan {
         Ok((t, r)) => (t, r, "lan"),
         Err(lan_err) => {
@@ -111,7 +143,9 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
                     }
                 }
                 Ok(Msg::Frame { mon, w, h, jpeg }) => {
-                    if let Some(sink) = c2.sink.lock().unwrap().as_ref() {
+                    let ag2 = app2.state::<Agents>();
+                    let sinks = ag2.sinks.lock().unwrap();
+                    if let Some(sink) = sinks.get(&id2) {
                         let mut b = Vec::with_capacity(5 + jpeg.len());
                         b.push(mon);
                         b.extend_from_slice(&w.to_be_bytes());
@@ -194,8 +228,8 @@ pub async fn agent_call(app: AppHandle, st: State<'_, AppState>, ag: State<'_, A
 /// Where screen frames go. Call before `screen.start`.
 #[tauri::command]
 pub async fn agent_sink(app: AppHandle, st: State<'_, AppState>, ag: State<'_, Agents>, id: String, on_frame: Channel<InvokeResponseBody>) -> Result<(), String> {
-    let c = conn_for(&app, &st, &ag, &id).await?;
-    *c.sink.lock().unwrap() = Some(on_frame);
+    let _ = conn_for(&app, &st, &ag, &id).await?;
+    ag.sinks.lock().unwrap().insert(id, on_frame);
     Ok(())
 }
 

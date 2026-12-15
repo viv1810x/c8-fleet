@@ -1077,7 +1077,7 @@ async function openPhoneScreen(ph) {
       return;
     }
   }
-  waiting('<h3>Connected</h3><p>Waiting for the picture…</p>', true);
+  waiting('<h3>Connected</h3><p>Waiting for the phone’s picture…</p><p class="small pv-log">On the phone, tap <b>Allow</b>, then <b>Start now</b>.</p>', true);
 
   // ----- the picture
   const draw = async () => {
@@ -1095,6 +1095,11 @@ async function openPhoneScreen(ph) {
   const ch = new T.core.Channel();
   ch.onmessage = (buf) => { me.latest = buf instanceof ArrayBuffer ? new Uint8Array(buf) : Array.isArray(buf) ? Uint8Array.from(buf) : new Uint8Array(buf.buffer || buf); if (!me.busy) draw(); };
   try { await invoke('phone_view', { token: ph.token, onFrame: ch }); } catch (e) { return waiting('<h3>Could not show the phone</h3><p>' + esc(nice(e)) + '</p>'); }
+  send('wake');
+  setTimeout(() => {
+    if (me.dead || wait.hidden) return;
+    const l = wait.querySelector('.pv-log'); if (l) l.textContent = 'Still nothing. ' + (me.log ? 'The phone says: ' + me.log : 'Check the phone: did you tap Allow and then Start now?');
+  }, 12000);
 
   // ----- the mouse is a finger
   const norm = (e) => { const r = cv.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
@@ -1117,11 +1122,11 @@ async function openPhoneScreen(ph) {
   };
 
   // ----- the side panel
-  side.innerHTML = '<div class="banner" id="pv-acc" hidden></div><div class="mc"><h3><span>Controls</span></h3><div class="pgrid"></div><div class="ptype"><input placeholder="Type on the phone" autocapitalize="none"><button>Send</button><button data-a="in.enter">↵</button><button data-a="in.bksp">⌫</button></div><p class="small">Click or drag on the screen like a finger. Scroll with the mouse wheel, right-click for Back, type with your keyboard while the screen is selected.</p></div><div class="prow"></div>';
+  side.innerHTML = '<div class="banner" id="pv-off" hidden><b>The phone’s screen is off</b><p>Fleet turns it on when you click, type or press a button. You can also <a href="#" id="pv-wake">wake it now</a>. If the phone has a PIN, Android hides the PIN pad from screen sharing, so unlock it with your fingerprint or by hand.</p></div><div class="banner" id="pv-acc" hidden></div><div class="mc"><h3><span>Controls</span></h3><div class="pgrid"></div><div class="ptype"><input placeholder="Type on the phone" autocapitalize="none"><button>Send</button><button data-a="in.enter">↵</button><button data-a="in.bksp">⌫</button></div><p class="small">Click or drag on the screen like a finger. Scroll with the mouse wheel, right-click for Back, type with your keyboard while the screen is selected.</p></div><div class="prow"></div>';
   const g = side.querySelector('.pgrid');
   const act = (label, icon, m, p) => { const x = document.createElement('button'); x.className = 'pb'; x.innerHTML = ico(icon) + '<span></span>'; x.querySelector('span').textContent = label; x.onclick = () => send(m, p); g.appendChild(x); };
-  act('Back', 'back', 'in.key', { name: 'back' }); act('Home', 'monitor', 'in.key', { name: 'home' }); act('Recents', 'layers', 'in.key', { name: 'recents' }); act('Notifications', 'alert', 'in.key', { name: 'notifications' });
-  act('Quick settings', 'gear', 'in.key', { name: 'quick' }); act('Lock', 'lock', 'in.key', { name: 'lock' }); act('Screenshot', 'camera', 'in.key', { name: 'screenshot' }); act('Power menu', 'power', 'in.key', { name: 'power' });
+  act('Wake screen', 'power', 'wake'); act('Screen off', 'lock', 'sleep'); act('Back', 'back', 'in.key', { name: 'back' }); act('Home', 'monitor', 'in.key', { name: 'home' }); act('Recents', 'layers', 'in.key', { name: 'recents' });
+  act('Quick settings', 'gear', 'in.key', { name: 'quick' }); act('Screenshot', 'camera', 'in.key', { name: 'screenshot' }); act('Power menu', 'power', 'in.key', { name: 'power' }); act('Notifications', 'alert', 'in.key', { name: 'notifications' });
   act('Volume −', 'vol', 'vol', { dir: 'down' }); act('Volume +', 'vol', 'vol', { dir: 'up' }); act('Mute', 'vol', 'vol', { dir: 'mute' }); act('Play / pause', 'play', 'media', { cmd: 'play' });
   const inp = side.querySelector('input'), sendT = () => { if (inp.value) { send('in.text', { text: inp.value }); inp.value = ''; } };
   side.querySelector('.ptype button').onclick = sendT; inp.onkeydown = (e) => { if (e.key === 'Enter') sendT(); };
@@ -1134,12 +1139,13 @@ async function openPhoneScreen(ph) {
   const applyState = (st) => {
     if (!st) return;
     if (st.model) $('p-title').textContent = st.model + (st.battery != null ? ' · ' + st.battery + '%' : '');
+    const off = $('pv-off'); if (off) { off.hidden = st.screenOn !== false; const w = $('pv-wake'); if (w) w.onclick = (e) => { e.preventDefault(); send('wake'); }; }
     const acc = $('pv-acc'); if (!acc) return;
     acc.hidden = st.access !== false;
     if (st.access === false) acc.innerHTML = '<b>Watching only: touch control is off on the phone</b><p>To tap and type from here, turn it on once on the phone: open <b>Fleet › Computer › Touch control</b> and follow the steps (Settings › Accessibility › Installed apps › Fleet › Use Fleet).</p>';
   };
   applyState((await up() || {}).info);
-  me.onEvent = (p) => { if (p.token === ph.token && p.name === 'state') applyState(p.data); };
+  me.onEvent = (p) => { if (p.token !== ph.token) return; if (p.name === 'state') applyState(p.data); else if (p.name === 'log' && p.data) { me.log = p.data.m; const l = wait.querySelector('.pv-log'); if (l && !wait.hidden) l.textContent = p.data.m; } };
   me.onEnd = () => { if (me.dead) return; waiting('<h3>The phone stopped sharing</h3><p>You can start it again from the phone or here.</p>'); const r = document.createElement('button'); r.className = 'btn pri'; r.textContent = 'Show screen again'; r.onclick = () => openPhoneScreen(ph); wait.appendChild(r); };
   cv.focus();
 }

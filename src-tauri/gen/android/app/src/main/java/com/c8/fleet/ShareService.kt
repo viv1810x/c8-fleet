@@ -22,6 +22,11 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.app.KeyguardManager
+import android.net.wifi.WifiManager
+import android.util.Log
+import android.widget.Toast
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.KeyEvent
@@ -62,6 +67,8 @@ class ShareService : Service() {
   private var dpi = 320
   private var lastSend = 0L
   private var scheduled = false
+  private var cpuLock: PowerManager.WakeLock? = null
+  private var wifiLock: WifiManager.WifiLock? = null
 
   override fun onBind(i: Intent?): IBinder? = null
 
@@ -74,9 +81,23 @@ class ShareService : Service() {
     val rc = i.getIntExtra("rc", 0)
     if (data == null) { stopSelf(); return START_NOT_STICKY }
     active = true
+    // keep the processor and Wi-Fi awake while sharing, so the computer can still reach this phone with the screen off
+    try {
+      cpuLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fleet:share").also { it.acquire() }
+      @Suppress("DEPRECATION")
+      wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "fleet:share").also { it.acquire() }
+    } catch (e: Exception) { Log.e("FleetShare", "locks", e) }
+    // Android wants the capture permission used right away, so make the projection first
+    try {
+      val mpm = getSystemService(MediaProjectionManager::class.java)
+      projection = mpm.getMediaProjection(rc, data)
+    } catch (e: Exception) { fail("Android would not start screen capture: ${e.message}"); return START_NOT_STICKY }
     thread = HandlerThread("fleet-share").also { it.start() }
     h = Handler(thread!!.looper)
-    h!!.post { begin(rc, data) }
+    projection!!.registerCallback(object : MediaProjection.Callback() {
+      override fun onStop() { note("Android stopped the screen capture"); stopSelf() }
+    }, h)
+    h!!.post { begin() }
     return START_NOT_STICKY
   }
 
@@ -94,7 +115,15 @@ class ShareService : Service() {
     if (Build.VERSION.SDK_INT >= 29) startForeground(41, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(41, n)
   }
 
-  private fun begin(rc: Int, data: Intent) {
+  private fun fail(msg: String) {
+    Log.e("FleetShare", msg)
+    main.post { Toast.makeText(applicationContext, "Fleet screen sharing: $msg", Toast.LENGTH_LONG).show() }
+    stopSelf()
+  }
+
+  private fun note(msg: String) { Log.i("FleetShare", msg); try { event("log", JSONObject().put("m", msg)) } catch (e: Exception) {} }
+
+  private fun begin() {
     try {
       // connect to the app's Rust side (it is waiting for us), proving who we are with the token it left in our private folder
       val tokenFile = File(filesDir, "share.token")
@@ -112,20 +141,16 @@ class ShareService : Service() {
         } catch (e: Exception) { s = null }
         Thread.sleep(250)
       }
-      if (s == null) { stopSelf(); return }
+      if (s == null) { fail("could not reach the Fleet app inside the phone"); return }
       sock = s
       out = DataOutputStream(s.getOutputStream().buffered(1 shl 16))
 
-      val mpm = getSystemService(MediaProjectionManager::class.java)
-      projection = mpm.getMediaProjection(rc, data)
-      projection!!.registerCallback(object : MediaProjection.Callback() {
-        override fun onStop() { stopSelf() }
-      }, h)
       startCapture()
+      note("Screen capture started")
       Thread { readCommands(DataInputStream(s.getInputStream().buffered())) }.also { it.isDaemon = true }.start()
       tick()
     } catch (e: Exception) {
-      stopSelf()
+      fail(e.message ?: e.javaClass.simpleName)
     }
   }
 
@@ -198,8 +223,11 @@ class ShareService : Service() {
     realSize()
     if (kotlin.math.abs(sw.toFloat() / sh - cw.toFloat() / ch) > 0.02f) startCapture()
     val bm = getSystemService(BatteryManager::class.java)
+    val pm = getSystemService(PowerManager::class.java)
     event("state", JSONObject()
       .put("access", FleetAccess.inst != null)
+      .put("screenOn", pm.isInteractive)
+      .put("locked", getSystemService(KeyguardManager::class.java).isKeyguardLocked)
       .put("w", sw).put("h", sh)
       .put("model", Build.MODEL)
       .put("battery", bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)))
@@ -219,12 +247,35 @@ class ShareService : Service() {
     stopSelf()
   }
 
+  // turns the screen on (a phone with its screen off cannot be touched or seen)
+  @Suppress("DEPRECATION")
+  private fun wake() {
+    try {
+      getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "fleet:wake")
+        .acquire(5000)
+    } catch (e: Exception) { Log.e("FleetShare", "wake", e) }
+  }
+
   private fun handle(m: String, p: JSONObject) {
+    val pm = getSystemService(PowerManager::class.java)
+    if (m == "wake") { wake(); return }
+    if (m.startsWith("in.") && !pm.isInteractive) {
+      // screen is off: wake it first, then do what was asked
+      wake()
+      main.postDelayed({ act(m, p) }, 700)
+      return
+    }
+    act(m, p)
+  }
+
+  private fun act(m: String, p: JSONObject) {
     val a = FleetAccess.inst
     fun px(k: String) = (p.optDouble(k, 0.5).coerceIn(0.0, 1.0) * sw).toFloat()
     fun py(k: String) = (p.optDouble(k, 0.5).coerceIn(0.0, 1.0) * sh).toFloat()
     when (m) {
       "stop" -> stopSelf()
+      "sleep" -> a?.key("lock")
       "quality" -> {
         maxw = p.optInt("maxw", maxw).coerceIn(320, 1440); fps = p.optInt("fps", fps).coerceIn(1, 30); quality = p.optInt("q", quality).coerceIn(20, 95)
         h?.post { startCapture() }
@@ -256,6 +307,8 @@ class ShareService : Service() {
     try { reader?.close() } catch (e: Exception) {}
     try { projection?.stop() } catch (e: Exception) {}
     try { sock?.close() } catch (e: Exception) {}
+    try { cpuLock?.release() } catch (e: Exception) {}
+    try { wifiLock?.release() } catch (e: Exception) {}
     thread?.quitSafely()
     super.onDestroy()
   }

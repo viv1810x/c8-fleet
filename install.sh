@@ -77,6 +77,7 @@ if [ "$MODE" = full ]; then
   install -m 644 "$D/icon.png" "$ICONS/fleet.png"
   sed "s|@BIN@|$BIN/fleet|" "$D/fleet.desktop" > "$APPS/fleet.desktop"
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS" >/dev/null 2>&1 || true
+  command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$(dirname "$(dirname "$(dirname "$ICONS")")")" >/dev/null 2>&1 || true # so the menu and dock show the new icon
   missing="$(ldd "$BIN/fleet" 2>/dev/null | awk '/not found/ {print $1}' | tr '\n' ' ')"
   if [ -n "$missing" ]; then
     . /etc/os-release 2>/dev/null || true

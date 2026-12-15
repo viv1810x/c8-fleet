@@ -40,6 +40,8 @@ struct Device {
     agent_key: String,
     agent_host: String,
     agent_relay: String,
+    ts_host: String,
+    remote: String,
 }
 
 struct AppState {

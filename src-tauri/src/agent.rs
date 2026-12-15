@@ -47,7 +47,11 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
     // 3) Then the built-in Fleet relay, which needs no setup.
     let host = dev.agent_host.trim().trim_start_matches("https://").trim_start_matches("wss://").trim_end_matches('/').to_string();
     let relay = Some(dev.agent_relay.trim().to_string()).filter(|r| !r.is_empty()).or_else(fleet_proto::default_relay);
-    let remote = !host.is_empty() || relay.is_some();
+    // "Away from home" choice per machine: both (default), Cloudflare only, or Tailscale only.
+    let pref = dev.remote.as_str();
+    let ts = Some(dev.ts_host.trim().to_string()).filter(|t| !t.is_empty() && pref != "cloudflare");
+    let (host, relay) = if pref == "tailscale" { (String::new(), None) } else { (host, relay) };
+    let remote = !host.is_empty() || relay.is_some() || ts.is_some();
     let lan = connect((dev.host.as_str(), port), &key, Duration::from_millis(if remote { 2500 } else { 6000 })).await;
     let (tx, mut rx, route) = match lan {
         Ok((t, r)) => (t, r, "lan"),
@@ -58,7 +62,13 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
             }
             let mut last = lan_err.to_string();
             let mut got = None;
-            if !host.is_empty() {
+            if let Some(t) = &ts {
+                match connect((t.as_str(), port), &key, Duration::from_secs(4)).await {
+                    Ok((tx, rx)) => got = Some((tx, rx, "tailscale")),
+                    Err(e) => last = format!("Could not reach it over Tailscale ({e}). Is Tailscale on, on both devices?"),
+                }
+            }
+            if got.is_none() && !host.is_empty() {
                 match connect_ws(&format!("wss://{host}"), &key, Duration::from_secs(12)).await {
                     Ok((t, r)) => got = Some((t, r, "tunnel")),
                     Err(e) => last = format!("Could not reach it through the tunnel ({e})"),
@@ -192,7 +202,7 @@ pub fn save_chunk(name: String, data: String, first: bool) -> Result<String, Str
     Ok(path.to_string_lossy().to_string())
 }
 
-/// "lan", "tunnel" or "relay" for a live connection, "" if there is none.
+/// "lan", "tailscale", "tunnel" or "relay" for a live connection, "" if there is none.
 #[tauri::command]
 pub fn agent_route(ag: State<'_, Agents>, id: String) -> String {
     match ag.conns.lock().unwrap().get(&id) {
@@ -204,6 +214,15 @@ pub fn agent_route(ag: State<'_, Agents>, id: String) -> String {
 /// Is the machine reachable through its agent (directly or through the tunnel)?
 #[tauri::command]
 pub async fn agent_ping(app: AppHandle, st: State<'_, AppState>, ag: State<'_, Agents>, id: String) -> Result<bool, String> {
+    // Nothing to try beyond what the direct port check already did? Then don't bother.
+    let live = ag.conns.lock().unwrap().get(&id).map(|c| !c.dead.load(Ordering::Relaxed)).unwrap_or(false);
+    if !live {
+        let d = st.read().into_iter().find(|d| d.id == id);
+        let remote = d.map(|d| !d.ts_host.trim().is_empty() || (d.remote != "tailscale" && (!d.agent_host.trim().is_empty() || !d.agent_relay.trim().is_empty() || fleet_proto::default_relay().is_some()))).unwrap_or(false);
+        if !remote {
+            return Ok(false);
+        }
+    }
     let c = match conn_for(&app, &st, &ag, &id).await {
         Ok(c) => c,
         Err(_) => return Ok(false),

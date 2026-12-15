@@ -115,6 +115,7 @@ pub fn run(args: Vec<String>) {
             Ok(k) => {
                 link += &format!("&ap={PORT}&ak={}", key_to_string(&k));
                 if let Some(t) = crate::tunnel::host() { link += &format!("&th={}", pct(&t)); }
+                if let Some(ts) = tailscale_ip() { link += &format!("&ts={}", pct(&ts)); }
                 if let Some(r) = crate::relay::custom_url() { link += &format!("&rl={}", pct(&r)); }
             }
             Err(e) => eprintln!("Could not read the agent key: {e}"),
@@ -147,4 +148,11 @@ pub fn run(args: Vec<String>) {
     if !listening(PORT) && agent { println!("\n  The agent is not running yet. Start it with:  fleet-agent install-service"); }
     if !ssh { println!("  (No SSH server on port {port}; the terminal tab will be off. Controls and screen work through the agent.)"); }
     println!("\n  In Fleet on your phone: tap Add, then Scan a QR code.");
+}
+
+/// This machine's Tailscale IPv4 address, if Tailscale is installed and connected.
+fn tailscale_ip() -> Option<String> {
+    let o = std::process::Command::new("tailscale").args(["ip", "-4"]).stderr(std::process::Stdio::null()).output().ok()?;
+    let ip = String::from_utf8_lossy(&o.stdout).lines().next()?.trim().to_string();
+    (o.status.success() && ip.split('.').count() == 4 && ip.split('.').all(|p| p.parse::<u8>().is_ok())).then_some(ip)
 }

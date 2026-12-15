@@ -309,3 +309,22 @@ body.desktop #panel{max-width:460px;margin:0 auto}
 body.desktop .screen>*{width:auto}
 body.desktop .screen:not(#list):not(#viewer):not(#term)>*:not(header){width:100%}
 body.desktop #list #tabs{margin-right:var(--gut)}
+
+/* camera frame and the confirm card */
+#scanframe{position:fixed;left:50%;top:46%;width:min(72vw,300px);aspect-ratio:1;transform:translate(-50%,-50%);z-index:29;pointer-events:none}
+#scanframe i{position:absolute;width:38px;height:38px;border:0 solid #fff;filter:drop-shadow(0 0 6px #0008)}
+#scanframe i:nth-child(1){left:0;top:0;border-width:4px 0 0 4px;border-top-left-radius:16px}
+#scanframe i:nth-child(2){right:0;top:0;border-width:4px 4px 0 0;border-top-right-radius:16px}
+#scanframe i:nth-child(3){left:0;bottom:0;border-width:0 0 4px 4px;border-bottom-left-radius:16px}
+#scanframe i:nth-child(4){right:0;bottom:0;border-width:0 4px 4px 0;border-bottom-right-radius:16px}
+#scanframe b{position:absolute;left:8%;right:8%;top:10%;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--acc2),transparent);box-shadow:0 0 14px var(--acc2);animation:scanline 1.8s ease-in-out infinite alternate}
+@keyframes scanline{to{top:90%}}
+#scanhint{position:fixed;left:0;right:0;bottom:calc(60px + env(safe-area-inset-bottom));z-index:29;text-align:center;color:#fff;font-weight:600;text-shadow:0 1px 8px #000;padding:0 28px;pointer-events:none}
+.found{text-align:center;padding:6px 0 4px}
+.found .tick{width:64px;height:64px;border-radius:50%;margin:4px auto 12px;display:grid;place-items:center;background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok);animation:pop .35s cubic-bezier(.2,1.4,.4,1)}
+.found .tick svg{width:34px;height:34px;stroke-width:2.6}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+.found h3{margin:0 0 4px;font-size:21px}.found .addr{color:var(--tx2);font-size:14px;margin-bottom:14px;word-break:break-all}
+.found .facts{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:0 0 16px}
+.found .facts span{font-size:12.5px;background:var(--s2);color:var(--tx2);border-radius:999px;padding:5px 11px}
+.found .facts span.ok{color:var(--ok)}

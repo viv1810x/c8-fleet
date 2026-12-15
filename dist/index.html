@@ -73,6 +73,8 @@
     <div class="grp">
       <label class="f"><span>Port</span><input name="agentPort" inputmode="numeric" placeholder="47801"></label>
       <label class="f"><span>Pairing key</span><input name="agentKey" type="password" placeholder="Scan the QR code"></label>
+      <label class="f"><span>Tailscale address</span><input name="tsHost" placeholder="100.x.y.z (optional)" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+      <label class="f"><span>Away from home</span><select name="remote"><option value="">Cloudflare and Tailscale</option><option value="cloudflare">Cloudflare only</option><option value="tailscale">Tailscale only</option></select></label>
       <label class="f"><span>Tunnel address</span><input name="agentHost" placeholder="fleet.example.com (optional)" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     </div>
     <p class="note">The agent gives you the screen, power, sound, files and more. Run fleet-qr on the machine and scan its code. A tunnel address lets you reach it from outside your home network.</p>
@@ -138,6 +140,8 @@
   <div id="intro-nav"><div id="dots"></div><button id="i-next" class="btn pri"></button><button id="i-skip" class="btn ghost">Skip</button></div>
 </div>
 
+<div id="scanframe" hidden><i></i><i></i><i></i><i></i><b></b></div>
+<div id="scanhint" hidden>Hold the camera steady over the code on your machine</div>
 <div id="scanbar" hidden><span>Point the camera at the QR code</span><button id="scancancel" class="btn small">Cancel</button></div>
 
 <div id="sheet" hidden><div class="panel" id="panel"></div></div>

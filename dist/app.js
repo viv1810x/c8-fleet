@@ -39,6 +39,7 @@ const P = {
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
   file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/>',
   back: '<path d="M15 6l-6 6 6 6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
 };
 const ico = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[n] || '') + '</svg>';
@@ -170,7 +171,7 @@ function edit(d) {
   e.ssh.checked = !!v.ssh; e.sshPort.value = v.sshPort || 22; e.user.value = v.user || '';
   e.pass.value = v.pass || ''; e.key.value = v.key || ''; e.ctrlUrl.value = v.ctrlUrl || '';
   e.mac.value = v.mac || ''; e.statusPort.value = v.statusPort || '';
-  e.agentPort.value = v.agentPort || ''; e.agentKey.value = v.agentKey || ''; e.agentHost.value = v.agentHost || ''; editRelay = v.agentRelay || '';
+  e.agentPort.value = v.agentPort || ''; e.agentKey.value = v.agentKey || ''; e.agentHost.value = v.agentHost || ''; editRelay = v.agentRelay || ''; e.tsHost.value = v.tsHost || ''; e.remote.value = v.remote || '';
   $('e-title').textContent = d ? 'Edit machine' : 'New machine';
   $('e-delete').hidden = !d; sshVis(); show('edit'); $('form').scrollTop = 0;
 }
@@ -184,7 +185,7 @@ $('e-save').onclick = async () => {
     id: editing ? editing.id : '', name: e.name.value.trim(), host: e.host.value.trim(), kind: e.kind.value, group: e.group.value,
     ssh: e.ssh.checked, sshPort: parseInt(e.sshPort.value) || 22, user: e.user.value.trim(), pass: e.pass.value,
     key: e.key.value, hostKey: '', ctrlUrl: e.ctrlUrl.value.trim(), mac: e.mac.value.trim(),
-    statusPort: parseInt(e.statusPort.value) || 0, agentPort: parseInt(e.agentPort.value) || 0, agentKey: e.agentKey.value.trim(), agentHost: e.agentHost.value.trim(), agentRelay: editRelay,
+    statusPort: parseInt(e.statusPort.value) || 0, agentPort: parseInt(e.agentPort.value) || 0, agentKey: e.agentKey.value.trim(), agentHost: e.agentHost.value.trim(), agentRelay: editRelay, tsHost: e.tsHost.value.trim(), remote: e.remote.value,
   };
   try { await invoke('save_device', { device: dev }); } catch (x) { return toast(nice(x)); }
   tab = dev.group; store.set('fleetTab', tab);
@@ -323,13 +324,13 @@ async function scanAny() {
   try {
     let p = await bs.checkPermissions(); if (p !== 'granted') p = await bs.requestPermissions();
     if (p !== 'granted') return toast('Allow camera access in Android settings to scan QR codes.', 6000);
-    scanning = true; document.body.classList.add('scanning'); $('scanbar').hidden = false;
+    scanning = true; document.body.classList.add('scanning'); $('scanbar').hidden = false; $('scanframe').hidden = false; $('scanhint').hidden = false;
     const r = await bs.scan({ windowed: true, formats: ['QR_CODE'] });
     stopScan();
     await handleScan(r.content);
   } catch (e) { stopScan(); if (!/cancel/i.test(String(e))) toast('The camera could not scan: ' + nice(e), 6000); }
 }
-function stopScan() { scanning = false; document.body.classList.remove('scanning'); $('scanbar').hidden = true; }
+function stopScan() { scanning = false; document.body.classList.remove('scanning'); $('scanbar').hidden = true; $('scanframe').hidden = true; $('scanhint').hidden = true; }
 $('scancancel').onclick = async () => { try { await T.barcodeScanner.cancel(); } catch {} stopScan(); };
 async function handleScan(text) {
   text = (text || '').trim();
@@ -344,26 +345,21 @@ async function handleScan(text) {
       const nd = {
         name: q.get('n') || '', host: q.get('h') || '', kind, group: q.get('g') === 'server' ? 'server' : 'pc',
         ssh: q.get('s') !== '0', sshPort: parseInt(q.get('p')) || 22, user: q.get('u') || '',
-        ctrlUrl: q.get('c') || '', mac: q.get('m') || '', agentPort: parseInt(q.get('ap')) || 0, agentKey: q.get('ak') || '', agentHost: q.get('th') || '', agentRelay: q.get('rl') || '',
+        ctrlUrl: q.get('c') || '', mac: q.get('m') || '', agentPort: parseInt(q.get('ap')) || 0, agentKey: q.get('ak') || '', agentHost: q.get('th') || '', agentRelay: q.get('rl') || '', tsHost: q.get('ts') || '',
       };
       if (!nd.host) return toast('That QR code has no address in it.');
       const old = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort);
       if (old) {
         tab = groupOf(old); store.set('fleetTab', tab);
-        if (nd.agentKey && (old.agentKey !== nd.agentKey || (old.agentHost || '') !== nd.agentHost || (old.agentRelay || '') !== nd.agentRelay)) {
-          const upd = { ...old, agentKey: nd.agentKey, agentPort: nd.agentPort, agentHost: nd.agentHost, agentRelay: nd.agentRelay };
+        if (nd.agentKey && (old.agentKey !== nd.agentKey || (old.agentHost || '') !== nd.agentHost || (old.agentRelay || '') !== nd.agentRelay || (old.tsHost || '') !== nd.tsHost)) {
+          const upd = { ...old, agentKey: nd.agentKey, agentPort: nd.agentPort, agentHost: nd.agentHost, agentRelay: nd.agentRelay, tsHost: nd.tsHost };
           await invoke('save_device', { device: upd }); await load();
           toast('Fleet Agent paired with ' + (old.name || old.host), 3500, '');
           return openMachine(devices.find((x) => x.id === old.id) || upd);
         }
         toast((old.name || old.host) + ' is already in Fleet.'); render(); return;
       }
-      tab = nd.group; store.set('fleetTab', tab);
-      edit(null); const e = f();
-      e.name.value = nd.name; e.host.value = nd.host; e.kind.value = nd.kind === 'Server' ? 'Linux' : nd.kind; e.group.value = nd.group;
-      e.ssh.checked = nd.ssh; e.sshPort.value = nd.sshPort; e.user.value = nd.user; e.ctrlUrl.value = nd.ctrlUrl; e.mac.value = nd.mac; e.agentPort.value = nd.agentPort || ''; e.agentKey.value = nd.agentKey; e.agentHost.value = nd.agentHost; editRelay = nd.agentRelay; sshVis();
-      $('e-title').textContent = 'New from QR';
-      return;
+      return confirmAdd(nd, true);
     }
     toast('That is not a Fleet QR code.');
   } catch (e) { toast('Could not read that code: ' + nice(e)); }
@@ -519,7 +515,7 @@ async function loadStats() {
     box.innerHTML = '<div class="stats">' + stat(Math.round(s.cpu) + '%', 'Processor · ' + s.cores + ' cores', s.cpu) + stat(fmtB(memU), 'Memory of ' + fmtB(s.memTotal), memU / s.memTotal * 100) +
       (disk ? stat(fmtB(disk.free), 'Free of ' + fmtB(disk.total), 100 - disk.free / disk.total * 100) : '') + (s.temp != null ? stat(Math.round(s.temp) + '°C', 'Temperature', s.temp) : stat(fmtUp(s.uptime), 'Uptime')) + '</div>' +
       '<div class="sub2"></div>';
-    invoke('agent_route', { id: cur.id }).then((r) => { const el = document.querySelector('#m-body .mhead .s'); if (el && cur) el.textContent = cur.host + (r === 'tunnel' ? ' · via tunnel' : r === 'relay' ? ' · via relay' : ''); }).catch(() => {});
+    invoke('agent_route', { id: cur.id }).then((r) => { const el = document.querySelector('#m-body .mhead .s'); if (el && cur) el.textContent = cur.host + (r === 'tunnel' ? ' · via tunnel' : r === 'relay' ? ' · via relay' : r === 'tailscale' ? ' · via Tailscale' : ''); }).catch(() => {});
     box.querySelector('.sub2').textContent = s.os + ' · up ' + fmtUp(s.uptime) + ' · load ' + (s.load || []).map((x) => x.toFixed(1)).join(' ') + (s.battery && s.battery.percent != null ? ' · battery ' + s.battery.percent + '% ' + (s.battery.status || '') : '');
   } catch (e) { if (!box.querySelector('.stats')) msgIn(box, agentErr(e)); }
 }
@@ -847,4 +843,45 @@ if (document.body.classList.contains('desktop')) {
       else if (!$('machine').hidden) { clearInterval(mTimer); show('list'); render(); }
     }
   });
+}
+
+// ---------- confirm card after a scan ----------
+function factsOf(nd) {
+  const f = [[nd.group === 'server' ? 'Server' : 'Computer', '']];
+  if (nd.agentKey) f.push(['Fleet Agent', 'ok']);
+  if (nd.agentKey) f.push(['Works away from home', 'ok']);
+  if (nd.ssh) f.push(['Terminal (SSH)', '']);
+  if (nd.mac) f.push(['Wake-on-LAN', '']);
+  if (nd.tsHost) f.push(['Tailscale', '']);
+  return f;
+}
+function confirmAdd(nd, again) {
+  const p = $('panel'); p.textContent = '';
+  const w = document.createElement('div'); w.className = 'found';
+  w.innerHTML = '<div class="tick">' + ico('check') + '</div><h3></h3><div class="addr"></div><div class="facts"></div>';
+  w.querySelector('h3').textContent = 'Found ' + (nd.name || nd.host);
+  w.querySelector('.addr').textContent = nd.host;
+  for (const [t, c] of factsOf(nd)) { const s = document.createElement('span'); s.textContent = t; if (c) s.className = c; w.querySelector('.facts').appendChild(s); }
+  p.appendChild(w);
+  const btn = (label, cls, fn) => { const b = document.createElement('button'); if (cls) b.className = cls; b.textContent = label; b.onclick = () => { $('sheet').hidden = true; fn(); }; p.appendChild(b); };
+  btn('Add this machine', 'go', async () => {
+    try {
+      await invoke('save_device', { device: { id: '', name: nd.name, host: nd.host, kind: nd.kind === 'Server' ? 'Linux' : nd.kind, group: nd.group, ssh: nd.ssh, sshPort: nd.sshPort, user: nd.user, pass: '', key: '', hostKey: '', ctrlUrl: nd.ctrlUrl, mac: nd.mac, statusPort: 0, agentPort: nd.agentPort, agentKey: nd.agentKey, agentHost: nd.agentHost, agentRelay: nd.agentRelay, tsHost: nd.tsHost || '' } });
+      tab = nd.group; store.set('fleetTab', tab); await load();
+      toast((nd.name || nd.host) + ' added', 2500, '');
+      const d = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort); if (d) openMachine(d);
+    } catch (e) { toast(nice(e), 6000); }
+  });
+  btn('Edit details first', '', () => { tab = nd.group; store.set('fleetTab', tab); edit(null); fillFromScan(nd); });
+  if (again && isMobile()) btn('Scan again', '', scanAny);
+  const x = document.createElement('button'); x.textContent = 'Cancel'; x.className = 'cancel'; x.onclick = () => ($('sheet').hidden = true); p.appendChild(x);
+  if (navigator.vibrate) navigator.vibrate(20);
+  $('sheet').hidden = false;
+}
+function fillFromScan(nd) {
+  const e = f();
+  e.name.value = nd.name; e.host.value = nd.host; e.kind.value = nd.kind === 'Server' ? 'Linux' : nd.kind; e.group.value = nd.group;
+  e.ssh.checked = nd.ssh; e.sshPort.value = nd.sshPort; e.user.value = nd.user; e.ctrlUrl.value = nd.ctrlUrl; e.mac.value = nd.mac;
+  e.agentPort.value = nd.agentPort || ''; e.agentKey.value = nd.agentKey; e.agentHost.value = nd.agentHost; editRelay = nd.agentRelay; e.tsHost.value = nd.tsHost || ''; sshVis();
+  $('e-title').textContent = 'New from QR';
 }

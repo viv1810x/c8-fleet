@@ -178,12 +178,23 @@ pub fn serve(sh: Link) {
                 reply(req, 200, json!({"ok": true}));
             }
             ("GET", "/inbox") => {
+                seen_map().lock().unwrap().insert(tok.clone(), std::time::Instant::now());
                 let msgs = sh.queue.lock().unwrap().remove(&tok).unwrap_or_default();
                 reply(req, 200, json!(msgs));
             }
             _ => reply(req, 404, json!({"error": "?"})),
         }
     }
+}
+
+fn seen_map() -> &'static Mutex<std::collections::HashMap<String, std::time::Instant>> {
+    static M: std::sync::OnceLock<Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// Seconds since this phone last checked in with the computer (it does so every few seconds while Fleet is open on it).
+pub fn seen_secs(tok: &str) -> Option<u64> {
+    seen_map().lock().unwrap().get(tok).map(|t| t.elapsed().as_secs())
 }
 
 fn local_ips() -> Vec<String> {

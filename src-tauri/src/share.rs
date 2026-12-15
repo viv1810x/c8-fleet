@@ -31,6 +31,7 @@ struct Sess {
     tx: AMutex<Sender>,
     sink: Mutex<Option<Channel<InvokeResponseBody>>>,
     info: Mutex<Value>,
+    last: Mutex<Option<Vec<u8>>>,
 }
 
 fn sessions() -> &'static Mutex<HashMap<String, Arc<Sess>>> {
@@ -62,23 +63,25 @@ async fn handle(app: AppHandle, link: Link, mut sock: TcpStream) {
     let id = String::from_utf8_lossy(&id).to_string();
     let found = link.phones.lock().unwrap().iter().filter_map(|p| key_from_string(&p.key).map(|k| (p.token.clone(), p.name.clone(), k))).find(|(_, _, k)| phone_id(k) == id);
     let Some((token, name, key)) = found else {
+        eprintln!("fleet: a phone connected to the sharing port but is not paired with this computer (id {id})");
         tokio::time::sleep(Duration::from_secs(1)).await;
         return;
     };
     let Ok((tx, mut rx)) = accept_stream(sock, &key, Duration::from_secs(8)).await else { return };
-    let sess = Arc::new(Sess { tx: AMutex::new(tx), sink: Mutex::new(None), info: Mutex::new(json!({})) });
+    let sess = Arc::new(Sess { tx: AMutex::new(tx), sink: Mutex::new(None), info: Mutex::new(json!({})), last: Mutex::new(None) });
     sessions().lock().unwrap().insert(token.clone(), sess.clone());
     let _ = app.emit("phone-session", json!({"token": token, "up": true, "name": name}));
     loop {
         match rx.recv().await {
             Ok(Msg::Frame { w, h, jpeg, .. }) => {
+                let mut b = Vec::with_capacity(4 + jpeg.len());
+                b.extend_from_slice(&w.to_be_bytes());
+                b.extend_from_slice(&h.to_be_bytes());
+                b.extend_from_slice(&jpeg);
                 if let Some(s) = sess.sink.lock().unwrap().as_ref() {
-                    let mut b = Vec::with_capacity(4 + jpeg.len());
-                    b.extend_from_slice(&w.to_be_bytes());
-                    b.extend_from_slice(&h.to_be_bytes());
-                    b.extend_from_slice(&jpeg);
-                    let _ = s.send(InvokeResponseBody::Raw(b));
+                    let _ = s.send(InvokeResponseBody::Raw(b.clone()));
                 }
+                *sess.last.lock().unwrap() = Some(b);
             }
             Ok(Msg::Event { name, data }) => {
                 if name == "state" {
@@ -98,6 +101,13 @@ async fn handle(app: AppHandle, link: Link, mut sock: TcpStream) {
     }
 }
 
+/// What the computer knows about a phone before it shares: does it have a key, and is Fleet open on it right now.
+#[tauri::command]
+pub fn phone_status(link: State<Link>, token: String) -> Value {
+    let has_key = link.phones.lock().unwrap().iter().any(|p| p.token == token && key_from_string(&p.key).is_some());
+    json!({"hasKey": has_key, "seen": crate::link::seen_secs(&token)})
+}
+
 #[tauri::command]
 pub fn phone_sessions() -> Vec<Value> {
     sessions().lock().unwrap().iter().map(|(t, s)| json!({"token": t, "info": s.info.lock().unwrap().clone()})).collect()
@@ -106,6 +116,9 @@ pub fn phone_sessions() -> Vec<Value> {
 #[tauri::command]
 pub fn phone_view(token: String, on_frame: Channel<InvokeResponseBody>) -> Result<(), String> {
     let s = sessions().lock().unwrap().get(&token).cloned().ok_or("That phone is not sharing its screen right now")?;
+    if let Some(b) = s.last.lock().unwrap().clone() {
+        let _ = on_frame.send(InvokeResponseBody::Raw(b));
+    }
     *s.sink.lock().unwrap() = Some(on_frame);
     Ok(())
 }
@@ -140,11 +153,29 @@ impl Drop for Guard {
 #[tauri::command]
 pub async fn phone_share_run(sh: State<'_, Link>) -> Result<(), String> {
     use std::sync::atomic::Ordering;
+    if RUNNING.load(Ordering::SeqCst) {
+        CANCEL.notify_waiters();
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if !RUNNING.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+    }
     if RUNNING.swap(true, Ordering::SeqCst) {
-        return Err("Already sharing".into());
+        return Err("Still busy with the last try. Wait a moment and try again.".into());
     }
     let _g = Guard;
     let sh = sh.inner().clone();
+    tokio::select! {
+        r = phone_share_inner(sh) => r,
+        _ = CANCEL.notified() => Ok(()),
+    }
+}
+
+static CANCEL: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLock::new(tokio::sync::Notify::new);
+
+async fn phone_share_inner(sh: Link) -> Result<(), String> {
     let desk = crate::link::read_desk_pub(&sh).ok_or("This phone is not paired with a computer")?;
     let key = key_from_string(&desk.key).ok_or("Pair this phone with the computer again (it needs a new key)")?;
 

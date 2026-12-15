@@ -146,7 +146,8 @@ input[type=checkbox]:checked::after{transform:translateX(20px)}
 /* scanning */
 #scanbar{position:fixed;left:0;right:0;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(14px + env(safe-area-inset-top)) var(--gut) 14px;background:#000b;font-weight:600}
 #scanbar .btn{background:#ffffff22;color:#fff}
-body.scanning,body.scanning html{background:transparent!important}
+html.scanning,html.scanning body,body.scanning{background:transparent!important;background-image:none!important}
+html.scanning body::before,html.scanning body::after{display:none!important}
 body.scanning .screen{visibility:hidden}
 body.scanning #sheet{display:none!important}
 

@@ -329,13 +329,13 @@ async function scanAny() {
   try {
     let p = await bs.checkPermissions(); if (p !== 'granted') p = await bs.requestPermissions();
     if (p !== 'granted') return toast('Allow camera access in Android settings to scan QR codes.', 6000);
-    scanning = true; document.body.classList.add('scanning'); $('scanbar').hidden = false; $('scanframe').hidden = false; $('scanhint').hidden = false;
+    scanning = true; document.body.classList.add('scanning'); document.documentElement.classList.add('scanning'); $('scanbar').hidden = false; $('scanframe').hidden = false; $('scanhint').hidden = false;
     const r = await bs.scan({ windowed: true, formats: ['QR_CODE'] });
     stopScan();
     await handleScan(r.content);
   } catch (e) { stopScan(); if (!/cancel/i.test(String(e))) toast('The camera could not scan: ' + nice(e), 6000); }
 }
-function stopScan() { scanning = false; document.body.classList.remove('scanning'); $('scanbar').hidden = true; $('scanframe').hidden = true; $('scanhint').hidden = true; }
+function stopScan() { scanning = false; document.body.classList.remove('scanning'); document.documentElement.classList.remove('scanning'); $('scanbar').hidden = true; $('scanframe').hidden = true; $('scanhint').hidden = true; }
 $('scancancel').onclick = async () => { try { await T.barcodeScanner.cancel(); } catch {} stopScan(); };
 const deviceName = () => (window.FleetNative && window.FleetNative.deviceName && window.FleetNative.deviceName()) || 'Phone';
 async function handleScan(text) {
@@ -448,7 +448,8 @@ async function doPair(hosts, code) {
 function askShare() {
   const N = window.FleetNative; if (!N || !N.shareStart) return;
   if (N.shareActive()) return toast('Already showing this screen on the computer.', 2500, '');
-  sheet('Show this phone on your computer?', [['Allow', startShare], ['Not now', () => {}]], 'Your computer asked to show this screen. Android will ask once more: tap Start now. You can stop any time from the notification.');
+  toast('Your computer wants to show this screen. Tap Start now.', 5000, '');
+  startShare();
 }
 function startShare() {
   const N = window.FleetNative; if (!N || !N.shareStart) return toast('This works in the Android app.');
@@ -750,6 +751,7 @@ async function openViewer(d) {
   show('viewer'); $('v-title').textContent = d.name || d.host;
   vw.canvas = $('v-canvas'); vw.ctx = vw.canvas.getContext('2d'); vdraw();
   vmsg('<h3>Connecting to ' + esc(d.name || d.host) + '…</h3><p>If the machine asks to share its screen, allow it there. That is only needed the first time.</p>', true);
+  const hint = setTimeout(() => { if (!vw.shown) { const m = $('v-msg') || document.querySelector('#viewer .vmsg'); const p = m && m.querySelector('p'); if (p) p.textContent = 'Taking a while. Check the computer: it may be showing a “share your screen” box that needs Allow. Also make sure both are on the same Wi-Fi and Fleet Agent is running on it.'; } }, 8000);
   try {
     const ch = new T.core.Channel(); ch.onmessage = onFrame; vw.ch = ch;
     await invoke('agent_sink', { id: d.id, onFrame: ch });
@@ -1066,10 +1068,23 @@ async function openPhoneScreen(ph) {
   const waiting = (html, spin) => { wait.hidden = false; wait.innerHTML = (spin ? '<div class="spin"></div>' : '') + html; };
   let s = await up();
   if (!s) {
+    const pre = await invoke('phone_status', { token: ph.token }).catch(() => null);
+    if (pre && !pre.hasKey) {
+      waiting('<h3>Pair this phone again</h3><p>' + esc(ph.name || 'This phone') + ' was paired before screen sharing existed, so it has no secure link yet. Unpair it, then scan the QR code on this computer with Fleet on the phone.</p>');
+      const u = document.createElement('button'); u.className = 'btn pri'; u.textContent = 'Unpair and pair again';
+      u.onclick = async () => { await invoke('forget_phone', { token: ph.token }); openPhone(); };
+      wait.appendChild(u); return;
+    }
     waiting('<h3>Waiting for the phone</h3><ol><li>Open <b>Fleet</b> on <b></b> and keep it open.</li><li>It asks to show this phone on your computer. Tap <b>Allow</b>.</li><li>Android then asks “Start recording or casting?”. Tap <b>Start now</b>.</li></ol><p class="small">Waiting up to 90 seconds…</p>', true);
     wait.querySelectorAll('li')[0].querySelectorAll('b')[1].textContent = ph.name || 'the phone';
     await invoke('send_to_phone', { token: ph.token, text: '@@mirror' }).catch(() => {});
-    for (let i = 0; i < 90 && !me.dead && !s; i++) { await sleep(1000); s = await up(); }
+    for (let i = 0; i < 90 && !me.dead && !s; i++) {
+      await sleep(1000); s = await up();
+      if (i % 2 === 0 && !s) {
+        const st = await invoke('phone_status', { token: ph.token }).catch(() => null), l = wait.querySelector('.small');
+        if (l && st) l.textContent = st.seen == null || st.seen > 12 ? 'Fleet is not open on the phone, or it cannot reach this computer. Open Fleet on the phone (same Wi-Fi) and keep it on screen.' : 'The phone is open and got the request. On the phone tap Start now when Android asks. (' + (90 - i) + 's)';
+      }
+    }
     if (me.dead) return;
     if (!s) {
       waiting('<h3>The phone did not answer</h3><p>Is Fleet open on the phone, on the same Wi-Fi as this computer? Then try again.</p>');

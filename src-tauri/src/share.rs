@@ -1,25 +1,23 @@
-//! Phone screen sharing without adb. The phone app streams its screen to the computer app over an encrypted link
-//! (Noise, with a key made when they were paired), and the computer sends taps, swipes and keys back.
+//! The phone's live link to the computer. The phone app keeps an encrypted connection (Noise, with a key made when
+//! the two were paired) open to the computer app. Through it the computer sees the phone's battery and what is
+//! playing, and can press play / next / volume or make the phone ring.
 //!
-//! Computer side: a listener on SESSION_PORT; every paired phone that connects becomes a "session" the web UI can view.
-//! Phone side: `phone_share_run` connects out to the computer and bridges to the Android screen-capture service
-//! (Kotlin) over a private loopback socket.
+//! Computer side: a listener on SESSION_PORT; every paired phone that connects becomes a "session".
+//! Phone side: `phone_link_run` keeps connecting out to the computer and bridges to the Android background
+//! service (Kotlin) over a private loopback socket.
 use crate::link::Link;
 use fleet_proto::{accept_stream, connect_stream, key_from_string, phone_id, Msg, Sender};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, OnceLock},
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, OnceLock},
     time::Duration,
 };
-use tauri::{
-    ipc::{Channel, InvokeResponseBody},
-    AppHandle, Emitter, State,
-};
+use tauri::{AppHandle, Emitter, State};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{mpsc, watch, Mutex as AMutex},
+    sync::{broadcast, mpsc, Mutex as AMutex, Notify},
 };
 
 pub const SESSION_PORT: u16 = 47804;
@@ -29,9 +27,7 @@ const LOOPBACK: &str = "127.0.0.1:47805";
 
 struct Sess {
     tx: AMutex<Sender>,
-    sink: Mutex<Option<Channel<InvokeResponseBody>>>,
     info: Mutex<Value>,
-    last: Mutex<Option<Vec<u8>>>,
 }
 
 fn sessions() -> &'static Mutex<HashMap<String, Arc<Sess>>> {
@@ -44,7 +40,7 @@ pub fn start(app: AppHandle, link: Link) {
     tauri::async_runtime::spawn(async move {
         let l = match TcpListener::bind(("0.0.0.0", SESSION_PORT)).await {
             Ok(l) => l,
-            Err(_) => return, // port busy: phone screens just won't be available
+            Err(_) => return, // port busy: phone controls just won't be available
         };
         loop {
             let Ok((sock, _)) = l.accept().await else { continue };
@@ -57,40 +53,36 @@ pub fn start(app: AppHandle, link: Link) {
 async fn handle(app: AppHandle, link: Link, mut sock: TcpStream) {
     let _ = sock.set_nodelay(true);
     let mut id = [0u8; 16];
-    if tokio::time::timeout(Duration::from_secs(5), sock.read_exact(&mut id)).await.is_err() {
+    if tokio::time::timeout(Duration::from_secs(5), sock.read_exact(&mut id)).await.map(|r| r.is_err()).unwrap_or(true) {
         return;
     }
     let id = String::from_utf8_lossy(&id).to_string();
     let found = link.phones.lock().unwrap().iter().filter_map(|p| key_from_string(&p.key).map(|k| (p.token.clone(), p.name.clone(), k))).find(|(_, _, k)| phone_id(k) == id);
     let Some((token, name, key)) = found else {
-        eprintln!("fleet: a phone connected to the sharing port but is not paired with this computer (id {id})");
+        eprintln!("fleet: a phone connected but is not paired with this computer (id {id})");
         tokio::time::sleep(Duration::from_secs(1)).await;
         return;
     };
     let Ok((tx, mut rx)) = accept_stream(sock, &key, Duration::from_secs(8)).await else { return };
-    let sess = Arc::new(Sess { tx: AMutex::new(tx), sink: Mutex::new(None), info: Mutex::new(json!({})), last: Mutex::new(None) });
+    let sess = Arc::new(Sess { tx: AMutex::new(tx), info: Mutex::new(json!({})) });
     sessions().lock().unwrap().insert(token.clone(), sess.clone());
     let _ = app.emit("phone-session", json!({"token": token, "up": true, "name": name}));
+    // the phone says something at least every few seconds; silence means it left the network
     loop {
-        match rx.recv().await {
-            Ok(Msg::Frame { w, h, jpeg, .. }) => {
-                let mut b = Vec::with_capacity(4 + jpeg.len());
-                b.extend_from_slice(&w.to_be_bytes());
-                b.extend_from_slice(&h.to_be_bytes());
-                b.extend_from_slice(&jpeg);
-                if let Some(s) = sess.sink.lock().unwrap().as_ref() {
-                    let _ = s.send(InvokeResponseBody::Raw(b.clone()));
-                }
-                *sess.last.lock().unwrap() = Some(b);
-            }
-            Ok(Msg::Event { name, data }) => {
-                if name == "state" {
+        match tokio::time::timeout(Duration::from_secs(20), rx.recv()).await {
+            Ok(Ok(Msg::Event { name: ev, data })) => {
+                if ev == "state" {
                     *sess.info.lock().unwrap() = data.clone();
+                    let _ = app.emit("phone-event", json!({"token": token, "name": ev, "data": data}));
+                } else if ev == "sync" {
+                    // the phone sent the computers it knows about
+                    let list = data["devices"].as_array().cloned().unwrap_or_default();
+                    let (added, updated) = crate::merge_devices(&app, list);
+                    let _ = app.emit("devices-changed", json!({"from": name, "added": added, "updated": updated}));
                 }
-                let _ = app.emit("phone-event", json!({"token": token, "name": name, "data": data}));
             }
-            Ok(_) => {}
-            Err(e) => { eprintln!("fleet: phone link ended on the computer: {e}"); break }
+            Ok(Ok(_)) => {}
+            _ => break,
         }
     }
     let mut g = sessions().lock().unwrap();
@@ -101,185 +93,304 @@ async fn handle(app: AppHandle, link: Link, mut sock: TcpStream) {
     }
 }
 
-/// What the computer knows about a phone before it shares: does it have a key, and is Fleet open on it right now.
-#[tauri::command]
-pub fn phone_status(link: State<Link>, token: String) -> Value {
-    let has_key = link.phones.lock().unwrap().iter().any(|p| p.token == token && key_from_string(&p.key).is_some());
-    json!({"hasKey": has_key, "seen": crate::link::seen_secs(&token)})
-}
-
+/// Which phones are connected right now, with what they last reported.
 #[tauri::command]
 pub fn phone_sessions() -> Vec<Value> {
     sessions().lock().unwrap().iter().map(|(t, s)| json!({"token": t, "info": s.info.lock().unwrap().clone()})).collect()
 }
 
-#[tauri::command]
-pub fn phone_view(token: String, on_frame: Channel<InvokeResponseBody>) -> Result<(), String> {
-    let s = sessions().lock().unwrap().get(&token).cloned().ok_or("That phone is not sharing its screen right now")?;
-    if let Some(b) = s.last.lock().unwrap().clone() {
-        let _ = on_frame.send(InvokeResponseBody::Raw(b));
-    }
-    *s.sink.lock().unwrap() = Some(on_frame);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn phone_unview(token: String) {
-    if let Some(s) = sessions().lock().unwrap().get(&token) {
-        *s.sink.lock().unwrap() = None;
-    }
-}
-
+/// Presses something on a connected phone: media {cmd}, vol {dir|level}, find {on}.
 #[tauri::command]
 pub async fn phone_send(token: String, method: String, params: Option<Value>) -> Result<(), String> {
-    let s = sessions().lock().unwrap().get(&token).cloned().ok_or("That phone is not sharing its screen right now")?;
+    let s = sessions().lock().unwrap().get(&token).cloned().ok_or("That phone is not connected right now. Open Fleet on it once and keep it on the same Wi-Fi.")?;
     let mut tx = s.tx.lock().await;
     tx.send(&Msg::Req { id: 0, method, params: params.unwrap_or(Value::Null) }).await.map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------- phone side
 
-static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RUNNING: AtomicBool = AtomicBool::new(false);
+static CANCEL: std::sync::LazyLock<Notify> = std::sync::LazyLock::new(Notify::new);
 
 struct Guard;
 impl Drop for Guard {
     fn drop(&mut self) {
-        RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+        RUNNING.store(false, Ordering::SeqCst);
     }
 }
 
-/// Connects this phone to the computer it is paired with and bridges the screen-capture service to it.
-/// Ends when either side stops.
+/// What flows between the Android service and the computer link.
+struct Bridge {
+    events: broadcast::Sender<(String, Value)>,
+    last: Mutex<HashMap<String, Value>>,
+    cmd_tx: mpsc::UnboundedSender<String>,
+    cmd_rx: AMutex<mpsc::UnboundedReceiver<String>>,
+}
+
+fn bridge() -> &'static Bridge {
+    static B: OnceLock<Bridge> = OnceLock::new();
+    B.get_or_init(|| {
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        Bridge { events: broadcast::channel(64).0, last: Mutex::new(HashMap::new()), cmd_tx, cmd_rx: AMutex::new(cmd_rx) }
+    })
+}
+
+/// Keeps this phone connected to the computer it is paired with (reconnecting as needed) until `phone_link_stop`.
+/// Safe to call again: it does nothing if the link is already being kept.
 #[tauri::command]
-pub async fn phone_share_run(sh: State<'_, Link>, dir: Option<String>) -> Result<(), String> {
-    use std::sync::atomic::Ordering;
-    if RUNNING.load(Ordering::SeqCst) {
-        CANCEL.notify_waiters();
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            if !RUNNING.load(Ordering::SeqCst) {
-                break;
-            }
-        }
-    }
+pub async fn phone_link_run(sh: State<'_, Link>, dir: Option<String>) -> Result<(), String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
-        return Err("Still busy with the last try. Wait a moment and try again.".into());
+        return Ok(());
     }
     let _g = Guard;
     let sh = sh.inner().clone();
+    let cancelled = CANCEL.notified();
+    tokio::pin!(cancelled);
+    cancelled.as_mut().enable();
     tokio::select! {
-        r = phone_share_inner(sh, dir.map(std::path::PathBuf::from)) => r,
-        _ = CANCEL.notified() => Ok(()),
+        r = link_inner(sh, dir.map(std::path::PathBuf::from)) => r,
+        _ = &mut cancelled => Ok(()),
     }
 }
 
-static CANCEL: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLock::new(tokio::sync::Notify::new);
+static CONNECTED: AtomicBool = AtomicBool::new(false);
 
-async fn phone_share_inner(sh: Link, dir: Option<std::path::PathBuf>) -> Result<(), String> {
-    // the capture service reads the token from its own files folder, so the phone tells us exactly where that is
-    let tokdir = dir.unwrap_or_else(|| sh.dir.clone());
+/// Sends the phone's computers to the paired computer so it can control them too.
+#[tauri::command]
+pub fn phone_sync_devices(devices: Value) -> Result<(), String> {
+    if !CONNECTED.load(Ordering::SeqCst) {
+        return Err("This phone is not connected to your computer right now. Open Fleet on the computer, on the same Wi-Fi, and try again.".into());
+    }
+    let _ = bridge().events.send(("sync".into(), json!({ "devices": devices })));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn phone_link_up() -> bool {
+    CONNECTED.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+pub fn phone_link_stop() {
+    CANCEL.notify_waiters();
+}
+
+struct Down;
+impl Drop for Down {
+    fn drop(&mut self) {
+        CONNECTED.store(false, Ordering::SeqCst);
+    }
+}
+
+struct Abort(tokio::task::JoinHandle<()>);
+impl Drop for Abort {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+async fn link_inner(sh: Link, dir: Option<std::path::PathBuf>) -> Result<(), String> {
     let desk = crate::link::read_desk_pub(&sh).ok_or("This phone is not paired with a computer")?;
     let key = key_from_string(&desk.key).ok_or("Pair this phone with the computer again (it needs a new key)")?;
-
-    // private socket for the Kotlin side, protected by a token only this app can read
+    // the Android service reads the token from its own files folder, so the phone tells us exactly where that is
+    let tokdir = dir.unwrap_or_else(|| sh.dir.clone());
     let token = uuid::Uuid::new_v4().simple().to_string();
     std::fs::write(tokdir.join("share.token"), &token).map_err(|e| e.to_string())?;
-    let listener = TcpListener::bind(LOOPBACK).await.map_err(|e| format!("Could not prepare screen sharing: {e}"))?;
+    let listener = TcpListener::bind(LOOPBACK).await.map_err(|e| format!("Could not prepare the phone link: {e}"))?;
+    let _k = Abort(tokio::spawn(android_side(listener, token)));
 
-    // reach the computer
     let mut order = vec![desk.host.clone()];
     for h in &desk.hosts {
         if !order.contains(h) {
             order.push(h.clone());
         }
     }
+    loop {
+        let _ = to_computer(&order, &key).await;
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
+}
+
+async fn to_computer(order: &[String], key: &fleet_proto::Key) -> Result<(), String> {
     let mut stream = None;
-    for h in &order {
+    for h in order {
         if let Ok(Ok(s)) = tokio::time::timeout(Duration::from_secs(4), TcpStream::connect((h.as_str(), SESSION_PORT))).await {
             stream = Some(s);
             break;
         }
     }
-    let mut stream = stream.ok_or("Could not reach the computer. Is Fleet open on it, on the same network?")?;
+    let mut stream = stream.ok_or("Could not reach the computer")?;
     let _ = stream.set_nodelay(true);
-    stream.write_all(phone_id(&key).as_bytes()).await.map_err(|e| e.to_string())?;
-    let (mut tx, mut rx) = connect_stream(stream, &key, Duration::from_secs(8)).await.map_err(|_| "The computer did not accept this phone. Pair again if you reinstalled Fleet.".to_string())?;
-    let _ = tx.send(&Msg::Event { name: "log".into(), data: json!({"m": "Phone connected. Waiting for you to allow screen sharing on the phone."}) }).await;
-
-    // wait for the screen-capture service
-    let (ksock, _) = tokio::time::timeout(Duration::from_secs(120), listener.accept())
-        .await
-        .map_err(|_| "Screen sharing was not allowed on the phone".to_string())?
-        .map_err(|e| e.to_string())?;
-    drop(listener);
-    let (mut kr, mut kw) = tokio::io::split(ksock);
-    let mut line = vec![0u8; token.len()];
-    kr.read_exact(&mut line).await.map_err(|e| e.to_string())?;
-    if line != token.as_bytes() {
-        return Err("Screen sharing refused an unknown program".into());
+    stream.write_all(phone_id(key).as_bytes()).await.map_err(|e| e.to_string())?;
+    let (mut tx, mut rx) = connect_stream(stream, key, Duration::from_secs(8)).await.map_err(|_| "The computer did not accept this phone".to_string())?;
+    let b = bridge();
+    let mut ev = b.events.subscribe();
+    CONNECTED.store(true, Ordering::SeqCst);
+    let _up = Down;
+    // tell the computer what we already know
+    let known: Vec<(String, Value)> = b.last.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    for (n, d) in known {
+        tx.send(&Msg::Event { name: n, data: d }).await.map_err(|e| e.to_string())?;
     }
-
-    let (ftx, mut frx) = watch::channel::<Option<(u16, u16, Vec<u8>)>>(None);
-    let (etx, mut erx) = mpsc::unbounded_channel::<(String, Value)>();
-    let mut reader = tokio::spawn(async move {
-        loop {
-            let mut head = [0u8; 5];
-            if kr.read_exact(&mut head).await.is_err() {
-                break;
-            }
-            let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
-            if len > 32 << 20 {
-                break;
-            }
-            let mut p = vec![0u8; len];
-            if kr.read_exact(&mut p).await.is_err() {
-                break;
-            }
-            match head[0] {
-                1 if p.len() > 4 => {
-                    let (w, h) = (u16::from_be_bytes([p[0], p[1]]), u16::from_be_bytes([p[2], p[3]]));
-                    let _ = ftx.send(Some((w, h, p[4..].to_vec())));
-                }
-                2 => {
-                    if let Ok(v) = serde_json::from_slice::<Value>(&p) {
-                        let _ = etx.send((v["n"].as_str().unwrap_or("").to_string(), v["d"].clone()));
-                    }
-                }
-                _ => {}
-            }
-        }
-    });
-
     loop {
         tokio::select! {
-            r = frx.changed() => {
-                if r.is_err() { eprintln!("fleet: capture closed"); break; }
-                let f = frx.borrow_and_update().clone();
-                if let Some((w, h, jpeg)) = f {
-                    if tx.send(&Msg::Frame { mon: 0, w, h, jpeg }).await.is_err() { eprintln!("fleet: could not send a picture to the computer"); break; }
-                }
-            }
-            Some((n, d)) = erx.recv() => {
-                if tx.send(&Msg::Event { name: n, data: d }).await.is_err() { eprintln!("fleet: could not send an event to the computer"); break; }
-            }
-            m = rx.recv() => match m {
-                Ok(Msg::Req { method, params, .. }) => {
-                    let body = json!({"m": method, "p": params}).to_string();
-                    let mut buf = (body.len() as u32).to_be_bytes().to_vec();
-                    buf.extend_from_slice(body.as_bytes());
-                    if kw.write_all(&buf).await.is_err() { eprintln!("fleet: capture service gone"); break; }
-                }
-                Ok(_) => {}
-                Err(e) => { eprintln!("fleet: computer closed the link: {e}"); break }
+            e = ev.recv() => match e {
+                Ok((n, d)) => tx.send(&Msg::Event { name: n, data: d }).await.map_err(|e| e.to_string())?,
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => return Ok(()),
             },
-            _ = &mut reader => { eprintln!("fleet: capture service closed"); break }
+            m = rx.recv() => match m {
+                Ok(Msg::Req { method, params, .. }) => { let _ = b.cmd_tx.send(json!({"m": method, "p": params}).to_string()); }
+                Ok(_) => {}
+                Err(_) => return Ok(()),
+            },
         }
     }
-    let stop = json!({"m": "stop"}).to_string();
-    let mut buf = (stop.len() as u32).to_be_bytes().to_vec();
-    buf.extend_from_slice(stop.as_bytes());
-    let _ = kw.write_all(&buf).await;
-    reader.abort();
-    let _ = std::fs::remove_file(tokdir.join("share.token"));
-    Ok(())
+}
+
+/// The Android background service connects here; its messages go to the computer and the computer's requests go to it.
+async fn android_side(listener: TcpListener, token: String) {
+    loop {
+        let Ok((sock, _)) = listener.accept().await else { continue };
+        let (mut kr, mut kw) = tokio::io::split(sock);
+        let mut line = vec![0u8; token.len()];
+        if tokio::time::timeout(Duration::from_secs(5), kr.read_exact(&mut line)).await.map(|r| r.is_err()).unwrap_or(true) || line != token.as_bytes() {
+            continue; // not our own service
+        }
+        let b = bridge();
+        let mut reader = tokio::spawn(async move {
+            loop {
+                let mut head = [0u8; 5];
+                if kr.read_exact(&mut head).await.is_err() {
+                    break;
+                }
+                let len = u32::from_be_bytes([head[1], head[2], head[3], head[4]]) as usize;
+                if len > 1 << 20 {
+                    break;
+                }
+                let mut p = vec![0u8; len];
+                if kr.read_exact(&mut p).await.is_err() {
+                    break;
+                }
+                if head[0] == 2 {
+                    if let Ok(v) = serde_json::from_slice::<Value>(&p) {
+                        let n = v["n"].as_str().unwrap_or("").to_string();
+                        let d = v["d"].clone();
+                        if n == "state" {
+                            b.last.lock().unwrap().insert(n.clone(), d.clone());
+                        }
+                        let _ = b.events.send((n, d));
+                    }
+                }
+            }
+        });
+        let mut rx = b.cmd_rx.lock().await;
+        loop {
+            tokio::select! {
+                c = rx.recv() => {
+                    let Some(c) = c else { return };
+                    let mut buf = (c.len() as u32).to_be_bytes().to_vec();
+                    buf.extend_from_slice(c.as_bytes());
+                    if kw.write_all(&buf).await.is_err() { break; }
+                }
+                _ = &mut reader => break,
+            }
+        }
+        reader.abort();
+        b.last.lock().unwrap().clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fake computer and a fake Android service talk through the real phone-side bridge.
+    #[tokio::test]
+    async fn phone_link_round_trip() {
+        let dir = std::env::temp_dir().join(format!("fleet-link-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key: fleet_proto::Key = [7u8; 32];
+        std::fs::write(
+            dir.join("desktop.json"),
+            json!({"name": "pc", "host": "127.0.0.1", "hosts": [], "port": 47800, "token": "t", "key": fleet_proto::key_to_string(&key)}).to_string(),
+        )
+        .unwrap();
+        let sh: Link = Arc::new(crate::link::Shared::new(dir.clone()));
+
+        // the fake computer
+        let l = TcpListener::bind(("127.0.0.1", SESSION_PORT)).await.unwrap();
+        let computer = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut id = [0u8; 16];
+            s.read_exact(&mut id).await.unwrap();
+            assert_eq!(String::from_utf8_lossy(&id), phone_id(&key));
+            let (mut tx, mut rx) = accept_stream(s, &key, Duration::from_secs(5)).await.unwrap();
+            let mut got_state = None;
+            for _ in 0..5 {
+                if let Ok(Msg::Event { name, data }) = rx.recv().await {
+                    if name == "state" {
+                        got_state = Some(data);
+                        break;
+                    }
+                }
+            }
+            tx.send(&Msg::Req { id: 0, method: "media".into(), params: json!({"cmd": "next"}) }).await.unwrap();
+            let mut got_sync = None;
+            for _ in 0..5 {
+                if let Ok(Msg::Event { name, data }) = rx.recv().await {
+                    if name == "sync" {
+                        got_sync = Some(data);
+                        break;
+                    }
+                }
+            }
+            (got_state, got_sync)
+        });
+
+        let run = tokio::spawn(link_inner(sh, Some(dir.clone())));
+
+        // the fake Android service: wait for the token, connect, report state, expect the command
+        let tok = loop {
+            if let Ok(t) = std::fs::read_to_string(dir.join("share.token")) {
+                if !t.is_empty() {
+                    break t;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let mut k = loop {
+            if let Ok(s) = TcpStream::connect(LOOPBACK).await {
+                break s;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        k.write_all(tok.as_bytes()).await.unwrap();
+        let body = json!({"n": "state", "d": {"battery": 55, "model": "Test"}}).to_string();
+        let mut f = vec![2u8];
+        f.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        f.extend_from_slice(body.as_bytes());
+        k.write_all(&f).await.unwrap();
+
+        let mut len = [0u8; 4];
+        tokio::time::timeout(Duration::from_secs(5), k.read_exact(&mut len)).await.expect("command arrives").unwrap();
+        let mut cmd = vec![0u8; u32::from_be_bytes(len) as usize];
+        k.read_exact(&mut cmd).await.unwrap();
+        let cmd: Value = serde_json::from_slice(&cmd).unwrap();
+        assert_eq!(cmd["m"], "media");
+        assert_eq!(cmd["p"]["cmd"], "next");
+
+        for _ in 0..50 {
+            if CONNECTED.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        phone_sync_devices(json!([{"name": "Other", "host": "10.0.0.9"}])).unwrap();
+        let (state, sync) = tokio::time::timeout(Duration::from_secs(5), computer).await.expect("computer finished").unwrap();
+        assert_eq!(state.unwrap()["battery"], 55);
+        assert_eq!(sync.unwrap()["devices"][0]["host"], "10.0.0.9");
+        run.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

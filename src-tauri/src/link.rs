@@ -1,4 +1,4 @@
-//! Pairing between the phone app and the desktop app, plus desktop-only phone control (adb + scrcpy).
+//! Pairing between the phone app and the desktop app.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -18,7 +18,8 @@ pub struct Phone {
     pub token: String,
     pub name: String,
     pub ip: String,
-    pub adb: String, // adb serial, ip:port (older versions; screen sharing no longer needs it)
+    #[serde(default)]
+    pub adb: String, // unused; kept so older phones.json files still load
     pub key: String, // encryption key for this phone's screen-sharing link
 }
 
@@ -178,7 +179,6 @@ pub fn serve(sh: Link) {
                 reply(req, 200, json!({"ok": true}));
             }
             ("GET", "/inbox") => {
-                seen_map().lock().unwrap().insert(tok.clone(), std::time::Instant::now());
                 let msgs = sh.queue.lock().unwrap().remove(&tok).unwrap_or_default();
                 reply(req, 200, json!(msgs));
             }
@@ -187,17 +187,7 @@ pub fn serve(sh: Link) {
     }
 }
 
-fn seen_map() -> &'static Mutex<std::collections::HashMap<String, std::time::Instant>> {
-    static M: std::sync::OnceLock<Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::OnceLock::new();
-    M.get_or_init(Default::default)
-}
-
-/// Seconds since this phone last checked in with the computer (it does so every few seconds while Fleet is open on it).
-pub fn seen_secs(tok: &str) -> Option<u64> {
-    seen_map().lock().unwrap().get(tok).map(|t| t.elapsed().as_secs())
-}
-
-fn local_ips() -> Vec<String> {
+pub fn local_ips() -> Vec<String> {
     let out = Command::new("ip").args(["-4", "-o", "addr", "show"]).output();
     let mut v = vec![];
     if let Ok(o) = out {
@@ -339,78 +329,6 @@ pub fn forget_phone(sh: State<Link>, token: String) {
 #[tauri::command]
 pub fn send_to_phone(sh: State<Link>, token: String, text: String) {
     sh.queue.lock().unwrap().entry(token).or_default().push(text);
-}
-
-#[tauri::command]
-pub fn set_phone_adb(sh: State<Link>, token: String, serial: String) {
-    if let Some(p) = sh.phones.lock().unwrap().iter_mut().find(|p| p.token == token) {
-        p.adb = serial;
-    }
-    sh.save_phones();
-}
-
-fn adb_bin() -> String {
-    crate::phone::adb_path() // the system adb server if there is one, and never kill-server
-}
-
-fn run(cmd: &mut Command) -> Result<String, String> {
-    let o = cmd.output().map_err(|e| format!("Could not run it: {e}"))?;
-    let mut s = String::from_utf8_lossy(&o.stdout).to_string();
-    s.push_str(&String::from_utf8_lossy(&o.stderr));
-    Ok(s.trim().to_string())
-}
-
-fn valid_hostport(s: &str) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || ".:-_".contains(c))
-}
-
-#[tauri::command]
-pub async fn adb_setup(host: String, pair_port: String, code: String, connect_port: String) -> Result<String, String> {
-    let (hp, cp) = (format!("{host}:{pair_port}"), format!("{host}:{connect_port}"));
-    if !valid_hostport(&hp) || !valid_hostport(&cp) || !code.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Check the address, ports and code".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        let p = run(Command::new(adb_bin()).args(["pair", &hp, &code]))?;
-        if !p.to_lowercase().contains("success") {
-            return Err(format!("Pairing failed: {p}"));
-        }
-        let c = run(Command::new(adb_bin()).args(["connect", &cp]))?;
-        if c.to_lowercase().contains("connected") && !c.to_lowercase().contains("fail") {
-            Ok(cp)
-        } else {
-            Err(format!("Paired, but connect failed: {c}"))
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn adb_connect(serial: String) -> Result<String, String> {
-    if !valid_hostport(&serial) {
-        return Err("Bad address".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || run(Command::new(adb_bin()).args(["connect", &serial])))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub fn mirror(serial: String) -> Result<(), String> {
-    if !valid_hostport(&serial) {
-        return Err("Bad address".into());
-    }
-    let home = std::env::var("HOME").unwrap_or_default();
-    let local = format!("{home}/.local/opt/scrcpy/scrcpy");
-    let bin = if std::path::Path::new(&local).exists() { local } else { "scrcpy".to_string() };
-    let server = format!("{home}/.local/opt/scrcpy/scrcpy-server");
-    let mut c = Command::new(bin);
-    c.args(["-s", &serial, "--window-title", "Phone", "--max-size", "1800"]).env("ADB", adb_bin());
-    if std::path::Path::new(&server).exists() {
-        c.env("SCRCPY_SERVER_PATH", server);
-    }
-    c.spawn().map(|_| ()).map_err(|e| format!("Could not start scrcpy: {e}"))
 }
 
 // ---------- phone commands ----------

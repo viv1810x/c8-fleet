@@ -15,7 +15,6 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::{net::TcpStream, sync::mpsc};
 
 mod agent;
-mod phone;
 mod share;
 mod link;
 
@@ -63,6 +62,60 @@ impl AppState {
         let s = serde_json::to_string(list).map_err(|e| e.to_string())?;
         std::fs::write(&self.file, s).map_err(|e| e.to_string())
     }
+}
+
+/// Computers a paired phone sent over the encrypted link: add the new ones, and fill in remote-control details on ones
+/// already here. Never touches passwords. Returns (added, updated).
+pub fn merge_devices(app: &AppHandle, incoming: Vec<serde_json::Value>) -> (usize, usize) {
+    let st = app.state::<AppState>();
+    let _g = st.lock.lock().unwrap();
+    let mut list = st.read();
+    let mine = link::local_ips();
+    let norm = |h: &str| h.trim().to_lowercase();
+    let (mut added, mut updated) = (0, 0);
+    for mut v in incoming {
+        if let Some(o) = v.as_object_mut() {
+            for k in ["pass", "key", "hostKey", "id"] {
+                o.remove(k);
+            }
+        }
+        let Ok(mut d) = serde_json::from_value::<Device>(v) else { continue };
+        if d.host.trim().is_empty() || mine.iter().any(|ip| norm(ip) == norm(&d.host)) || norm(&d.host) == "localhost" || d.host.starts_with("127.") {
+            continue; // this computer itself
+        }
+        if d.ssh_port == 0 {
+            d.ssh_port = 22;
+        }
+        let same = list.iter_mut().find(|x| (norm(&x.host) == norm(&d.host) && x.ssh_port == d.ssh_port) || (!d.agent_key.is_empty() && x.agent_key == d.agent_key));
+        match same {
+            Some(x) => {
+                let mut ch = false;
+                if !d.agent_key.is_empty() && (x.agent_key != d.agent_key || x.agent_port != d.agent_port) {
+                    x.agent_key = d.agent_key;
+                    x.agent_port = d.agent_port;
+                    ch = true;
+                }
+                for (dst, src) in [(&mut x.agent_host, d.agent_host), (&mut x.agent_relay, d.agent_relay), (&mut x.ts_host, d.ts_host), (&mut x.mac, d.mac)] {
+                    if dst.is_empty() && !src.is_empty() {
+                        *dst = src;
+                        ch = true;
+                    }
+                }
+                if ch {
+                    updated += 1;
+                }
+            }
+            None => {
+                d.id = uuid::Uuid::new_v4().to_string();
+                list.push(d);
+                added += 1;
+            }
+        }
+    }
+    if added + updated > 0 {
+        let _ = st.write(&list);
+    }
+    (added, updated)
 }
 
 #[tauri::command]
@@ -369,8 +422,7 @@ pub fn run() {
             list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::save_chunk, agent::agent_route, agent::agent_ping, check_port, wake, open_url,
             ssh_open, ssh_input, ssh_resize, ssh_close,
             link::is_desktop, link::pairing_info, link::new_code, link::forget_phone, link::send_to_phone,
-            link::set_phone_adb, link::adb_setup, link::adb_connect, link::mirror, phone::phone_tools, phone::install_phone_tools, phone::phone_info, phone::phone_do,
-            link::this_computer, link::pair_with, share::phone_sessions, share::phone_status, share::phone_view, share::phone_unview, share::phone_send, share::phone_share_run, link::desktop_link, link::unpair_desktop, link::inbox_poll, link::desktop_devices
+            link::this_computer, link::pair_with, share::phone_sessions, share::phone_send, share::phone_link_run, share::phone_link_stop, share::phone_sync_devices, share::phone_link_up, link::desktop_link, link::unpair_desktop, link::inbox_poll, link::desktop_devices
         ])
         .run(tauri::generate_context!())
         .expect("error while running Fleet");

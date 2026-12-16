@@ -2,7 +2,9 @@
 
 One app for all your computers and servers, on Linux and Android.
 See what is online, open an SSH terminal, wake a sleeping PC, and **see and control its screen**,
-power, sound, files and more. Also pairs your phone with your computer (notifications, text, screen mirroring).
+power, sound, files and more. Also pairs your phones with your computer: their notifications show on the computer, it can play and skip their music, change their volume and make them ring, and computers you add on a phone are sent to the computer app too.
+
+The look is yours to pick: colour themes (Midnight, Violet, Swirl, Ocean, Forest, Sunset, Black, Paper) plus accent colour, corners and spacing.
 
 Machines live in two tabs: **Personal computers** and **Servers**.
 

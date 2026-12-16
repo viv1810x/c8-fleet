@@ -44,6 +44,8 @@ const P = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   vol: '<path d="M4 9v6h4l5 4V5L8 9H4zM16.5 9a4 4 0 0 1 0 6"/>',
   play: '<path d="M8 5l11 7-11 7V5z"/>',
+  prev: '<path d="M7 5v14"/><path d="M19 6v12l-9-6z"/>',
+  next: '<path d="M17 5v14"/><path d="M5 6v12l9-6z"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4V8zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
 };
@@ -68,7 +70,7 @@ function nice(e) {
 }
 
 // ---------- list ----------
-async function load() { devices = await invoke('list_devices'); render(); refreshStatus(); }
+async function load() { devices = await invoke('list_devices'); render(); refreshStatus(); if (!isDesktop && window.FleetNative && devSig() !== (store.get('syncSig') || '')) queueSync(); }
 function render() {
   const mine = devices.filter((d) => groupOf(d) === tab);
   for (const b of document.querySelectorAll('#tabs button')) {
@@ -355,7 +357,7 @@ async function handleScan(text) {
       };
       if (!nd.host) return toast('That QR code has no address in it.');
       if (q.get('pc')) { // the computer app's code: pair this phone with it too
-        try { await invoke('pair_with', { hosts: (q.get('pr') || '').split(',').filter(Boolean), port: parseInt(q.get('pp')) || null, code: q.get('pc'), name: deviceName() }); startInbox(); toast('Paired with ' + (nd.name || 'the computer'), 2500, ''); }
+        try { await invoke('pair_with', { hosts: (q.get('pr') || '').split(',').filter(Boolean), port: parseInt(q.get('pp')) || null, code: q.get('pc'), name: deviceName() }); startInbox(); startLink(); toast('Paired with ' + (nd.name || 'the computer'), 2500, ''); }
         catch (e) { toast('Added, but could not pair with the computer app: ' + nice(e), 5000); }
       }
       const old = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort);
@@ -395,10 +397,10 @@ async function renderDesktopLink() {
     '<div class="qr">' + (tc ? tc.qr : info.qr) + '</div><p style="text-align:center">or enter this code on the phone</p><p>Address: <b>' + esc(info.ips.join('  or  ')) + '</b></p><div class="code">' + esc(info.code) + '</div>');
   btn(b, 'New code', async () => { await invoke('new_code'); renderLink(); });
   if (!info.phones.length) box('<p>No phones paired yet.</p>');
-  else box('<b>Paired phones (' + info.phones.length + ')</b><p>Pair as many as you like. Open the Phone card in the sidebar to show a phone’s screen and control it. No cable or wireless debugging needed.</p>');
+  else box('<b>Paired phones (' + info.phones.length + ')</b><p>Pair as many as you like. Open the Phones card in the sidebar to play its music, change its volume or make it ring.</p>');
   for (const ph of info.phones) {
     const c = box('<b>' + esc(ph.name) + '</b><p>' + esc(ph.ip || 'address unknown') + '</p>');
-    btn(c, 'Show screen', () => { openPhone().then(() => openPhoneScreen(ph)); }, 'pri');
+    btn(c, 'Open phone controls', openPhone, 'pri');
     btn(c, 'Send text to the phone', () => ask('Send to ' + ph.name, [['Text']], 'Send', async ([t]) => { if (t) { await invoke('send_to_phone', { token: ph.token, text: t }); toast('Queued. The phone gets it while Fleet is open.', 3500, ''); } }));
     btn(c, 'Unpair', async () => { await invoke('forget_phone', { token: ph.token }); renderLink(); });
   }
@@ -408,7 +410,7 @@ async function renderPhoneLink() {
   const dl = await invoke('desktop_link');
   $('l-body').textContent = '';
   if (dl) {
-    const b = box('<b>Paired with ' + esc(dl.name) + '</b><p>' + esc(dl.host) + ':' + dl.port + '</p><p>Keep Fleet open to receive text sent from the computer. Screen control is set up on the computer.</p>');
+    const b = box('<b>Paired with ' + esc(dl.name) + '</b><p>' + esc(dl.host) + ':' + dl.port + '</p><p>Computers you add here can be sent to it, and it can send text to this phone while Fleet is open.</p>');
     btn(b, 'Copy the computer’s machines here', async () => {
       try {
         const list = await invoke('desktop_devices'); let n = 0;
@@ -419,7 +421,7 @@ async function renderPhoneLink() {
         await load(); toast(n + ' added. Passwords are not copied, Fleet asks for them when you connect.', 6000, '');
       } catch (e) { toast(nice(e), 6000); }
     }, 'pri');
-    btn(b, 'Unpair', async () => { await invoke('unpair_desktop'); startInbox(); renderLink(); });
+    btn(b, 'Unpair', async () => { stopLink(); await invoke('unpair_desktop'); startInbox(); renderLink(); });
   } else {
     const b = box('<b>Pair with a computer</b><p>Open Fleet on the computer, click the link icon, and scan the code it shows. You only pair once.</p>');
     btn(b, 'Scan QR code', scanAny, 'pri');
@@ -428,7 +430,7 @@ async function renderPhoneLink() {
     const c = document.createElement('input'); c.placeholder = '6-digit code'; c.inputMode = 'numeric'; b.appendChild(c);
     btn(b, 'Pair', () => doPair(h.value.split(',').map((x) => x.trim()).filter(Boolean), c.value.trim()));
   }
-  if (dl) { shareBox(); notifBox(); }
+  if (dl) { linkBox(dl); notifBox(); }
 }
 // the computer we just paired with is a machine too: add it (with its remote-control key) if it is not there yet
 async function importSelf() {
@@ -441,54 +443,46 @@ async function importSelf() {
   } catch { return false; }
 }
 async function doPair(hosts, code) {
-  try { const name = await invoke('pair_with', { hosts, port: null, code, name: deviceName() }); startInbox(); const added = await importSelf(); toast('Paired with ' + name + (added ? ' and added it to your machines' : ''), 4000, ''); openLink(); }
+  try { const name = await invoke('pair_with', { hosts, port: null, code, name: deviceName() }); startInbox(); startLink(); const added = await importSelf(); toast('Paired with ' + name + (added ? ' and added it to your machines' : ''), 4000, ''); openLink(); }
   catch (e) { toast('Pairing failed: ' + nice(e), 6000); }
 }
-// ---- show this phone on the computer (no adb, no wireless debugging) ----
-function askShare() {
-  const N = window.FleetNative; if (!N || !N.shareStart) return;
-  if (N.shareActive()) return toast('Already showing this screen on the computer.', 2500, '');
-  toast('Your computer wants to show this screen. Tap Start now.', 5000, '');
-  startShare();
+// ---- stay connected to the computer: music, volume, find my phone; and send the computers added here up to it ----
+const linkOff = () => store.get('fleetLinkOff') === '1';
+async function startLink() {
+  const N = window.FleetNative; if (!N || !N.linkStart || isDesktop || linkOff()) return;
+  const dl = await invoke('desktop_link').catch(() => null); if (!dl) return;
+  N.linkStart();
+  invoke('phone_link_run', { dir: N.filesPath ? N.filesPath() : null }).catch(() => {});
+  queueSync();
 }
-function startShare() {
-  const N = window.FleetNative; if (!N || !N.shareStart) return toast('This works in the Android app.');
-  invoke('phone_share_run', { dir: N.filesPath ? N.filesPath() : null }).then(() => toast('Screen sharing ended', 2500, '')).catch((e) => toast(nice(e), 7000));
-  N.shareStart();
-  if (!N.accessOn()) askControl();
+function stopLink() {
+  const N = window.FleetNative; if (!N) return;
+  invoke('phone_link_stop').catch(() => {}); if (N.linkStop) N.linkStop();
 }
-function askControl() {
-  const N = window.FleetNative; if (!N || !N.accessOn || N.accessOn()) return;
-  sheet('Let your computer control this phone?', [['Turn on control', () => N.openAccessSettings()], ['Just watch', () => {}]],
-    'Settings opens. Tap Installed apps, then Fleet, switch on “Use Fleet” and tap Allow. You only do this once.');
-}
-// back from Settings with control on: say so
-let accWas = null;
-function watchAccess() {
-  const N = window.FleetNative; if (!N || !N.accessOn) return;
-  const on = N.accessOn();
-  if (accWas === false && on) { toast('Touch control is on. Your computer can control this phone.', 4000, ''); if (!$('link').hidden) renderLink(); }
-  accWas = on;
-}
-document.addEventListener('visibilitychange', () => { if (!document.hidden) watchAccess(); });
-window.addEventListener('focus', watchAccess);
-setTimeout(watchAccess, 500);
-function shareBox() {
-  const N = window.FleetNative; if (!N || !N.shareStart) return;
-  const act = N.shareActive(), acc = N.accessOn();
-  const b = box('<b>Show this phone on the computer</b><p>' + (act ? 'Your screen is being shown on the computer right now.' : 'The computer can show this phone’s screen and, if you allow it, tap and type on it. You do not need wireless debugging or a cable.') + '</p>');
-  if (act) btn(b, 'Stop sharing', () => { N.shareStop(); setTimeout(renderLink, 600); }, 'pri');
-  else {
-    btn(b, 'Share my screen now', () => { startShare(); setTimeout(renderLink, 2500); }, 'pri');
-    b.insertAdjacentHTML('beforeend', '<p>Or on the computer click “Show screen” on this phone’s card, then tap Allow here. Keep Fleet open on the phone while you do.</p>');
+let syncT = null;
+const devSig = () => devices.map((d) => d.host + '|' + (d.agentKey || '')).sort().join(',');
+function queueSync() { clearTimeout(syncT); syncT = setTimeout(() => syncUp(false), 2500); }
+async function syncUp(manual) {
+  if (isDesktop || !window.FleetNative) return;
+  const dl = await invoke('desktop_link').catch(() => null); if (!dl) return;
+  const list = (await invoke('list_devices').catch(() => [])).map((d) => ({ ...d, pass: '', key: '', hostKey: '' }));
+  if (!list.length) return manual && toast('Add a computer first, then send it.', 3500, '');
+  try {
+    await invoke('phone_sync_devices', { devices: list });
+    store.set('syncSig', devSig());
+    if (manual) toast('Sent to ' + dl.name + '. It now lists these computers too.', 4500, '');
+  } catch (e) {
+    if (manual) toast(nice(e), 6000);
+    else { clearTimeout(syncT); syncT = setTimeout(() => syncUp(false), 15000); }
   }
-  const c = box('<b>Touch control: ' + (acc ? 'on' : 'off') + '</b>');
-  if (acc) c.insertAdjacentHTML('beforeend', '<p>The computer can tap, swipe, type and press Back, Home and Recents on this phone while you are sharing.</p>');
-  else {
-    c.insertAdjacentHTML('beforeend', '<p>Optional. Without it the computer can only watch. Tap the button, open <b>Installed apps</b> then <b>Fleet</b>, switch on <b>Use Fleet</b> and tap <b>Allow</b>. You only do it once.</p><p class="small">If the switch is greyed out (Fleet installed outside Google Play): tap <b>Open Fleet app info</b>, then the ⋮ menu at the top right, then <b>Allow restricted settings</b>, and try again.</p>');
-    btn(c, 'Turn on control', () => N.openAccessSettings(), 'pri');
-    btn(c, 'Open Fleet app info', () => N.openAppInfo());
-  }
+}
+function linkBox(dl) {
+  const N = window.FleetNative; if (!N || !N.linkStart) return;
+  const off = linkOff();
+  const b = box('<b>Stay connected to ' + esc(dl.name) + '</b><p>' + (off ? 'Off. The computer cannot reach this phone.' : 'On. From the computer you can play, pause and skip music, change the volume and make this phone ring. A small notification shows while it is on.') + '</p><p class="small" id="lk-st"></p>');
+  btn(b, off ? 'Turn on' : 'Turn off', () => { if (off) { store.set('fleetLinkOff', ''); startLink(); } else { store.set('fleetLinkOff', '1'); stopLink(); } setTimeout(renderLink, 300); }, off ? 'pri' : '');
+  btn(b, 'Send my computers to ' + dl.name, () => syncUp(true));
+  if (!off) invoke('phone_link_up').then((up) => { const el = $('lk-st'); if (el) el.textContent = up ? 'Connected right now.' : 'Looking for the computer. Keep Fleet on the same Wi-Fi.'; }).catch(() => {});
 }
 function notifBox() {
   const N = window.FleetNative; if (!N) return;
@@ -506,7 +500,7 @@ function startInbox() {
     try {
       const msgs = await invoke('inbox_poll');
       for (const m of msgs) {
-        if (m === '@@mirror') { askShare(); continue; }
+        if (m.startsWith('@@')) continue;
         sheet('From the computer', [[m.length > 80 ? m.slice(0, 80) + '…' : m, null], ['Copy', () => navigator.clipboard && navigator.clipboard.writeText(m)]]);
       }
     } catch {}
@@ -531,11 +525,12 @@ function agentErr(e, d) {
 }
 const fmtB = (n) => (n >= 1e12 ? (n / 1e12).toFixed(1) + ' TB' : n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(0) + ' MB');
 const fmtUp = (s) => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m + 'm' : m + 'm'; };
+let secTarget = null;
 function card(title, action) {
   const c = document.createElement('div'); c.className = 'mc';
   c.innerHTML = '<h3><span></span></h3><div class="cb"></div>'; c.querySelector('h3 span').textContent = title;
   if (action) { const b = document.createElement('button'); b.textContent = action[0]; b.onclick = action[1]; c.querySelector('h3').appendChild(b); }
-  $('m-body').appendChild(c); return { el: c, body: c.querySelector('.cb') };
+  (secTarget || $('m-body')).appendChild(c); return { el: c, body: c.querySelector('.cb') };
 }
 const msgIn = (box, t) => { box.innerHTML = '<div class="empty-s"></div>'; box.firstChild.textContent = t; };
 
@@ -564,8 +559,29 @@ function openMachine(d) {
 }
 let statsBox = null, mediaBox = null;
 function buildControls() {
-  const sc = card('This machine'); sc.el.classList.add('wide'); statsBox = sc.body; loadStats();
-  powerCard(); soundCard(); mediaCard(); brightnessCard(); awakeCard(); procsCard(); filesCard(); $('m-body').lastElementChild.classList.add('wide');
+  const desk = document.body.classList.contains('desktop');
+  if (!desk) {
+    const sc = card('This machine'); sc.el.classList.add('wide'); statsBox = sc.body; loadStats();
+    powerCard(); soundCard(); mediaCard(); brightnessCard(); awakeCard(); procsCard(); filesCard(); $('m-body').lastElementChild.classList.add('wide');
+    return;
+  }
+  // on the computer the page is split into tabs so it is not one long wall of boxes
+  const bar = document.createElement('div'); bar.className = 'tabs2'; $('m-body').appendChild(bar);
+  const secs = {};
+  const sect = (id, label) => {
+    const d = document.createElement('div'); d.className = 'tsec'; d.hidden = id !== 'ov'; $('m-body').appendChild(d); secs[id] = d;
+    const b = document.createElement('button'); b.textContent = label; b.className = id === 'ov' ? 'on' : '';
+    b.onclick = () => { for (const k in secs) secs[k].hidden = k !== id; for (const x of bar.querySelectorAll('button')) x.classList.toggle('on', x === b); };
+    bar.appendChild(b); return b;
+  };
+  sect('ov', 'Overview'); const bf = sect('files', 'Files'); sect('procs', 'Programs'); const bm = sect('more', 'More');
+  secTarget = secs.ov; const sc = card('This machine'); sc.el.classList.add('wide'); statsBox = sc.body; loadStats();
+  powerCard(); soundCard(); mediaCard();
+  secTarget = secs.files; filesCard(); secs.files.lastElementChild.classList.add('wide');
+  secTarget = secs.procs; procsCard(); secs.procs.lastElementChild.classList.add('wide');
+  secTarget = secs.more; brightnessCard(); awakeCard();
+  secTarget = null;
+  setTimeout(() => { if (!secs.more.children.length) bm.hidden = true; }, 2500);
 }
 async function loadStats() {
   const box = statsBox; if (!box) return;
@@ -892,7 +908,7 @@ function intro(first) {
     ['monitor', 'Control it from here', '<p>Fleet Agent runs on each machine and gives you the screen with mouse and keyboard, power (lock, sleep, restart, shut down), volume and media, brightness, keep-awake, running programs and files.</p><p>It is built into Fleet, so you need no other remote-desktop app. Everything is encrypted with a key from the QR code.</p>'],
     ['scan', 'Add a machine with a QR code', '<div class="step"><em>1</em><span>On the machine, open a terminal and run:</span></div><code>fleet-qr</code><div class="step"><em>2</em><span>' + (mobile ? 'Here, tap Add, then Scan a QR code, and point the camera at the terminal.' : 'On your phone, open Fleet and tap Add, then scan the code.') + '</span></div><div class="step"><em>3</em><span>Check the details and tap Save. Fleet asks for the password when you first connect.</span></div>'],
     ['monitor', 'Computers and servers', '<p><b>Computers</b> are your desktops and laptops. <b>Servers</b> are the machines that stay on all the time.</p><p>fleet-qr puts each one in the right tab, and you can move it any time under Edit.</p>'],
-    ['phone', 'Connect phone and computer', '<p>Open Fleet on your computer and scan the code it shows (Add, then Scan a QR code). One scan adds that computer to your phone and pairs the two apps.</p><p>After that your phone’s notifications can show on the computer, you can send text to the phone, and mirror and control its screen. Your phone can then control every computer you pair with, and they can all live in the same list.</p>'],
+    ['phone', 'Connect phone and computer', '<p>Open Fleet on your computer and scan the code it shows (Add, then Scan a QR code). One scan adds that computer to your phone and pairs the two apps.</p><p>After that your phone’s notifications show on the computer, you can send text to the phone, and the computer can play, pause and skip its music, change its volume and make it ring. Computers you add on the phone are sent to the computer app too. You can pair as many phones as you like.</p>'],
     ['download', 'Install on your computer', (mobile && FLEET_DOWNLOAD ? '<p>Get the computer version here:</p><code>' + esc(FLEET_DOWNLOAD) + '</code>' : '') + '<p>On Linux, from a terminal:</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash</code><p>On a server (no desktop libraries):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server</code><p class="small">Needs the GitHub CLI signed in, because the repo is private. Tap a command to select it.</p>'],
   ];
   let i = 0;
@@ -910,23 +926,40 @@ function intro(first) {
 }
 
 (async () => {
-  try { isDesktop = await invoke('is_desktop'); if (!isDesktop) startInbox(); } catch {}
+  try { isDesktop = await invoke('is_desktop'); if (!isDesktop) { startInbox(); startLink(); } } catch {}
   show('list'); await load(); refreshPhones();
   if (store.get('fleetIntro') !== '2') intro(true);
 })();
 
 // ---------- looks: theme, accent, shape, density, machine colours ----------
-const ACCENTS = { Blue: ['#5b8cff', '#7aa2ff'], Violet: ['#8b6cff', '#a18cff'], Teal: ['#14b8a6', '#2dd4bf'], Green: ['#22a06b', '#34d399'], Orange: ['#f08a24', '#fb9f4a'], Pink: ['#e0559a', '#f272b2'], Red: ['#e5484d', '#f2686c'] };
-const LOOK = { theme: store.get('lookTheme') || 'dark', accent: store.get('lookAccent') || 'Blue', shape: store.get('lookShape') || 'soft', density: store.get('lookDensity') || 'comfortable', glass: store.get('lookGlass') || 'off' };
+const ACCENTS = { Swirl: ['#4a86ff', '#ffc83d'], Blue: ['#5b8cff', '#7aa2ff'], Violet: ['#8b6cff', '#a18cff'], Teal: ['#14b8a6', '#2dd4bf'], Green: ['#22a06b', '#34d399'], Orange: ['#f08a24', '#fb9f4a'], Pink: ['#e0559a', '#f272b2'], Red: ['#e5484d', '#f2686c'] };
+const LOOK = { hues: store.get('lookHues') || '', theme: store.get('lookTheme') || 'dark', accent: store.get('lookAccent') || 'Blue', shape: store.get('lookShape') || 'soft', density: store.get('lookDensity') || 'comfortable', glass: store.get('lookGlass') || 'off' };
 const dark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 function applyLook() {
   const r = document.documentElement, t = LOOK.theme === 'auto' ? (dark && !dark.matches ? 'light' : 'dark') : LOOK.theme;
   r.dataset.theme = t; r.dataset.shape = LOOK.shape; r.dataset.density = LOOK.density; r.dataset.glass = LOOK.glass;
   const a = ACCENTS[LOOK.accent] || ACCENTS.Blue;
   r.style.setProperty('--acc', a[0]); r.style.setProperty('--acc2', t === 'light' ? a[0] : a[1]);
+  const hz = (LOOK.hues || '').split(',');
+  if (hz.length === 2) { r.style.setProperty('--g1', hz[0]); r.style.setProperty('--g2', hz[1]); } else { r.style.removeProperty('--g1'); r.style.removeProperty('--g2'); }
 }
 if (dark && dark.addEventListener) dark.addEventListener('change', () => { if (LOOK.theme === 'auto') applyLook(); });
 applyLook();
+const PALETTES = [
+  { n: 'Midnight', theme: 'dark', accent: 'Blue', glass: 'off', hues: '', sw: ['#0a0b0e', '#5b8cff'] },
+  { n: 'Violet', theme: 'dark', accent: 'Violet', glass: 'on', hues: '#b24bff,#00d4ff', sw: ['#2b1760', '#a18cff'] },
+  { n: 'Swirl', theme: 'dark', accent: 'Swirl', glass: 'on', hues: '#ffb02e,#2f6bff', sw: ['#1a3a8f', '#ffc83d'] },
+  { n: 'Ocean', theme: 'dark', accent: 'Teal', glass: 'on', hues: '#00d4ff,#0a58ff', sw: ['#073a5e', '#2dd4bf'] },
+  { n: 'Forest', theme: 'dark', accent: 'Green', glass: 'on', hues: '#22c55e,#0ea5a5', sw: ['#0c3b2a', '#34d399'] },
+  { n: 'Sunset', theme: 'dark', accent: 'Orange', glass: 'on', hues: '#ff5e7e,#ffb02e', sw: ['#5a1d3a', '#fb9f4a'] },
+  { n: 'Black', theme: 'black', accent: 'Violet', glass: 'off', hues: '', sw: ['#000', '#8b6cff'] },
+  { n: 'Paper', theme: 'light', accent: 'Blue', glass: 'off', hues: '', sw: ['#f3f4f7', '#5b8cff'] },
+];
+function usePalette(p) {
+  LOOK.theme = p.theme; LOOK.accent = p.accent; LOOK.glass = p.glass; LOOK.hues = p.hues;
+  store.set('lookTheme', p.theme); store.set('lookAccent', p.accent); store.set('lookGlass', p.glass); store.set('lookHues', p.hues); store.set('lookPalette', p.n);
+  applyLook();
+}
 const TINTS = { None: '', Blue: '#5b8cff', Violet: '#8b6cff', Teal: '#14b8a6', Green: '#22a06b', Orange: '#f08a24', Pink: '#e0559a', Red: '#e5484d' };
 const tintOf = (d) => store.get('tint:' + d.id) || '';
 function chooseTint(d) {
@@ -937,10 +970,19 @@ function openSettings() {
   const sec = (t) => { const h = document.createElement('div'); h.className = 'set-h'; h.textContent = t; b.appendChild(h); const c = document.createElement('div'); c.className = 'set-c'; b.appendChild(c); return c; };
   const seg = (c, label, key, opts, storeKey) => {
     const r = document.createElement('div'); r.className = 'set-r'; r.innerHTML = '<label></label><div class="seg"></div>'; r.querySelector('label').textContent = label;
-    for (const [v, n] of opts) { const x = document.createElement('button'); x.textContent = n; x.className = LOOK[key] === v ? 'on' : ''; x.onclick = () => { LOOK[key] = v; store.set(storeKey, v); applyLook(); for (const y of r.querySelectorAll('button')) y.classList.toggle('on', y === x); render(); }; r.querySelector('.seg').appendChild(x); }
+    for (const [v, n] of opts) { const x = document.createElement('button'); x.textContent = n; x.className = LOOK[key] === v ? 'on' : ''; x.onclick = () => { LOOK[key] = v; store.set(storeKey, v); store.set('lookPalette', ''); applyLook(); for (const y of r.querySelectorAll('button')) y.classList.toggle('on', y === x); render(); }; r.querySelector('.seg').appendChild(x); }
     c.appendChild(r);
   };
-  const ap = sec('Appearance');
+  const th = sec('Colour theme');
+  const grid = document.createElement('div'); grid.className = 'pal-grid'; th.appendChild(grid);
+  const curPal = store.get('lookPalette') || (isDesktop ? '' : 'Midnight');
+  for (const p of PALETTES) {
+    const x = document.createElement('button'); x.className = 'pal' + (curPal === p.n ? ' on' : '');
+    x.innerHTML = '<i></i><span></span>'; x.querySelector('span').textContent = p.n; x.firstChild.style.background = 'linear-gradient(135deg,' + p.sw[0] + ' 0%,' + p.sw[0] + ' 45%,' + p.sw[1] + ' 100%)';
+    x.onclick = () => { usePalette(p); for (const y of grid.querySelectorAll('.pal')) y.classList.toggle('on', y === x); render(); };
+    grid.appendChild(x);
+  }
+  const ap = sec('Fine tuning');
   seg(ap, 'Theme', 'theme', [['auto', 'Auto'], ['dark', 'Dark'], ['black', 'Black'], ['light', 'Light']], 'lookTheme');
   const ar = document.createElement('div'); ar.className = 'set-r'; ar.innerHTML = '<label>Accent colour</label><div class="sw-row"></div>'; ap.appendChild(ar);
   for (const n of Object.keys(ACCENTS)) { const s = document.createElement('button'); s.className = 'swatch' + (LOOK.accent === n ? ' on' : ''); s.style.background = ACCENTS[n][0]; s.setAttribute('aria-label', n); s.onclick = () => { LOOK.accent = n; store.set('lookAccent', n); applyLook(); for (const y of ar.querySelectorAll('.swatch')) y.classList.toggle('on', y === s); }; ar.querySelector('.sw-row').appendChild(s); }
@@ -952,7 +994,7 @@ function openSettings() {
   const link = (t, small, fn) => { const x = document.createElement('button'); x.className = 'set-link'; x.innerHTML = '<span></span><small></small>'; x.firstChild.textContent = t; x.lastChild.textContent = small || ''; x.onclick = fn; ab.appendChild(x); };
   if (isMobile() && FLEET_DOWNLOAD) link('Get Fleet for your computer', 'Open the download page', openDownload);
   link('Show the introduction again', '', () => intro(false));
-  link('Reset looks to default', '', () => { LOOK.theme = 'dark'; LOOK.accent = 'Blue'; LOOK.shape = 'soft'; LOOK.density = 'comfortable'; LOOK.glass = 'off'; for (const k of ['lookTheme', 'lookAccent', 'lookShape', 'lookDensity', 'lookGlass']) store.set(k, ''); applyLook(); openSettings(); render(); });
+  link('Reset looks to default', '', () => { LOOK.theme = 'dark'; LOOK.accent = 'Blue'; LOOK.shape = 'soft'; LOOK.density = 'comfortable'; LOOK.glass = 'off'; LOOK.hues = ''; for (const k of ['lookTheme', 'lookAccent', 'lookShape', 'lookDensity', 'lookGlass', 'lookHues', 'lookPalette']) store.set(k, ''); applyLook(); openSettings(); render(); });
   link('Machine colours', 'Tap ⋯ on a machine', () => toast('Open a machine’s ⋯ menu and choose Colour.', 4000, ''));
   show('settings');
 }
@@ -1019,8 +1061,8 @@ function fillFromScan(nd) {
   $('e-title').textContent = 'New from QR';
 }
 
-// ---------- phones (computer): pair several phones, show and control their screens ----------
-let phones = [], live = {}, pv = null, phoneTimer = null;
+// ---------- phones (computer): pair several phones, music and volume, find my phone ----------
+let phones = [], live = {}, phoneTimer = null, phoneSig = '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function refreshPhones() {
   if (!isDesktop) return;
@@ -1029,162 +1071,72 @@ async function refreshPhones() {
   const pc = $('phonecard');
   if (!document.body.classList.contains('desktop')) { pc.hidden = true; pc.textContent = ''; return; }
   pc.hidden = false; pc.textContent = '';
+  const on = phones.filter((p) => live[p.token]).length;
   const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button');
   c.innerHTML = '<div class="ico">' + ico('phone') + '</div><div class="t"><div class="n"></div><div class="s"></div></div>';
   c.querySelector('.n').textContent = phones.length > 1 ? 'Phones' : phones.length ? (phones[0].name || 'Phone') : 'Your phone';
-  c.querySelector('.s').textContent = !phones.length ? 'Connect your phone' : phones.length > 1 ? phones.length + ' paired' : (live[phones[0].token] ? 'Showing its screen' : 'Show its screen');
+  c.querySelector('.s').textContent = !phones.length ? 'Connect your phone' : on ? on + ' of ' + phones.length + ' connected' : phones.length + ' paired';
   c.onclick = openPhone; pc.appendChild(c);
 }
-function clearPV() {
-  if (pv) { invoke('phone_unview', { token: pv.ph.token }).catch(() => {}); pv.dead = true; pv = null; }
-  $('p-body').classList.remove('wide');
-}
+const sigPhones = () => JSON.stringify([phones.map((p) => p.token + p.name), live]);
 async function openPhone() {
-  clearPV(); clearInterval(phoneTimer);
-  show('phone'); $('p-title').textContent = 'Phones'; const b = $('p-body'); b.textContent = '';
+  clearInterval(phoneTimer);
+  show('phone'); $('p-title').textContent = 'Phones';
+  await paintPhones(true);
+  phoneTimer = setInterval(async () => { if ($('phone').hidden) return clearInterval(phoneTimer); await paintPhones(false); }, 2500);
+}
+async function paintPhones(force) {
   await refreshPhones();
+  const sig = sigPhones(); if (!force && sig === phoneSig) return; phoneSig = sig;
+  const b = $('p-body'); b.textContent = '';
   const el = (html, cls) => { const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; b.appendChild(d); return d; };
   const qrBox = async () => {
     const tc = await invoke('this_computer').catch(() => null);
     const bx = el('<b>' + (phones.length ? 'Pair another phone' : 'Connect your phone') + '</b><p>On the phone open Fleet, tap Add, then Scan a QR code, and scan this. It adds this computer to the phone and pairs the two. You can pair as many phones as you like; the code changes after each one.</p>', 'banner');
     if (tc) { const q = document.createElement('div'); q.className = 'qr'; q.innerHTML = tc.qr; bx.appendChild(q); }
-    return bx;
   };
-  if (!phones.length) { await qrBox(); }
+  if (!phones.length) await qrBox();
+  else el('<b>What your phones can do here</b><p>Notifications from a phone show up on this computer on their own (turn it on in Fleet on the phone: Computer › Show phone notifications). While a phone is connected you can play, pause and skip its music, change its volume and make it ring. Computers you add on the phone are sent here too.</p>', 'banner');
   for (const ph of phones) {
-    const up = !!live[ph.token], st = live[ph.token] || {};
-    const card = el('<div class="pic">' + ico('phone') + '</div><div class="t"><div class="n"></div><div class="s"></div></div>', 'phero');
+    const st = live[ph.token], up = !!st;
+    const card = el('<div class="pic">' + ico('phone') + '</div><div class="t"><div class="n"></div><div class="s"></div></div><div class="st"><i></i><span></span></div>', 'phero');
     card.querySelector('.n').textContent = ph.name || 'Phone';
-    card.querySelector('.s').textContent = up ? 'Connected, showing its screen' + (st.battery != null ? ' · battery ' + st.battery + '%' : '') : 'Paired' + (ph.ip ? ' · ' + ph.ip : '');
-    const open = document.createElement('button'); open.className = 'btn pri'; open.textContent = up ? 'Open screen' : 'Show screen'; open.onclick = () => openPhoneScreen(ph); card.appendChild(open);
+    card.querySelector('.s').textContent = up ? (st.model || '') + (st.battery != null ? (st.model ? ' · ' : '') + 'battery ' + st.battery + '%' + (st.charging ? ', charging' : '') : '') : (ph.ip ? ph.ip : 'Paired');
+    card.querySelector('.st').classList.add(up ? 'on' : 'off'); card.querySelector('.st span').textContent = up ? 'Connected' : 'Not connected';
+    const send = (m, p) => invoke('phone_send', { token: ph.token, method: m, params: p || null }).catch((e) => toast(nice(e), 5000));
+    if (up) {
+      const md = st.media;
+      const pl = el('<div class="t"><div class="n"></div><div class="s"></div></div><button data-c="previous" aria-label="Previous">' + ico('prev') + '</button><button data-c="toggle" aria-label="Play or pause">' + ico('play') + '</button><button data-c="next" aria-label="Next">' + ico('next') + '</button>', 'media pmedia');
+      pl.querySelector('.n').textContent = md ? md.title || md.app : 'Nothing playing';
+      pl.querySelector('.s').textContent = md ? (md.artist ? md.artist + ' · ' : '') + md.app + (md.playing ? '' : ' · paused') : 'Start music on the phone. To see titles, turn on Notification access in Fleet on the phone.';
+      for (const x of pl.querySelectorAll('button')) x.onclick = () => send('media', { cmd: x.dataset.c });
+      const vr = el('<span class="vl">Volume ' + (st.volume != null ? st.volume + '%' : '') + '</span><button data-d="down" aria-label="Quieter">−</button><button data-d="up" aria-label="Louder">+</button><button data-d="mute">Mute</button>', 'prow vrow');
+      for (const x of vr.querySelectorAll('button')) x.onclick = () => send('vol', { dir: x.dataset.d });
+    } else {
+      el('<p class="small">Not connected. Open Fleet on the phone, on the same Wi-Fi as this computer. It connects by itself, and stays connected in the background after that.</p>', 'pnote');
+    }
     const row = el('', 'prow');
     const mk = (label, fn, cls) => { const x = document.createElement('button'); x.className = 'btn ghost' + (cls ? ' ' + cls : ''); x.textContent = label; x.onclick = fn; row.appendChild(x); };
+    if (up) mk(st.ringing ? 'Stop ringing' : 'Find my phone', () => send('find', { on: !st.ringing }));
     mk('Send text', () => ask('Send to ' + (ph.name || 'the phone'), [['Text']], 'Send', async ([t]) => { if (t) { await invoke('send_to_phone', { token: ph.token, text: t }); toast('Queued. The phone gets it while Fleet is open.', 3500, ''); } }));
-    mk('Unpair', () => sheet('Unpair ' + (ph.name || 'this phone') + '?', [['Unpair', async () => { await invoke('forget_phone', { token: ph.token }); openPhone(); }, 'danger']], 'It will have to scan the code again to reconnect.'), 'danger');
+    mk('Unpair', () => sheet('Unpair ' + (ph.name || 'this phone') + '?', [['Unpair', async () => { await invoke('forget_phone', { token: ph.token }); paintPhones(true); }, 'danger']], 'It will have to scan the code again to reconnect.'), 'danger');
   }
   if (phones.length) {
     const more = document.createElement('button'); more.className = 'btn ghost'; more.textContent = 'Pair another phone'; more.style.marginTop = '12px';
     more.onclick = async () => { more.remove(); await qrBox(); };
     b.appendChild(more);
   }
-  // refresh when a phone is paired or connects
-  const sig = () => phones.map((p) => p.token).join() + '|' + Object.keys(live).join();
-  const was = sig();
-  phoneTimer = setInterval(async () => { if ($('phone').hidden || pv) return; await refreshPhones(); if (sig() !== was) openPhone(); }, 3000);
-}
-async function openPhoneScreen(ph) {
-  clearPV(); clearInterval(phoneTimer);
-  const b = $('p-body'); b.textContent = ''; b.classList.add('wide'); $('p-title').textContent = ph.name || 'Phone';
-  const me = pv = { ph, bmp: null, busy: false, latest: null, d: null };
-  const wrap = document.createElement('div'); wrap.className = 'pv'; b.appendChild(wrap);
-  wrap.innerHTML = '<div class="pv-main"><canvas id="pv-c" tabindex="0" width="360" height="760"></canvas><div class="pv-wait"></div></div><div class="pv-side"></div>';
-  const cv = wrap.querySelector('canvas'), wait = wrap.querySelector('.pv-wait'), side = wrap.querySelector('.pv-side'), ctx = cv.getContext('2d');
-  const send = (m, p) => invoke('phone_send', { token: ph.token, method: m, params: p || null }).catch((e) => toast(nice(e), 4000));
-  const up = async () => (await invoke('phone_sessions').catch(() => [])).find((x) => x.token === ph.token);
-  const waiting = (html, spin) => { wait.hidden = false; wait.innerHTML = (spin ? '<div class="spin"></div>' : '') + html; };
-  let s = await up();
-  if (!s) {
-    const pre = await invoke('phone_status', { token: ph.token }).catch(() => null);
-    if (pre && !pre.hasKey) {
-      waiting('<h3>Pair this phone again</h3><p>' + esc(ph.name || 'This phone') + ' was paired before screen sharing existed, so it has no secure link yet. Unpair it, then scan the QR code on this computer with Fleet on the phone.</p>');
-      const u = document.createElement('button'); u.className = 'btn pri'; u.textContent = 'Unpair and pair again';
-      u.onclick = async () => { await invoke('forget_phone', { token: ph.token }); openPhone(); };
-      wait.appendChild(u); return;
-    }
-    waiting('<h3>Waiting for the phone</h3><ol><li>Open <b>Fleet</b> on <b></b> and keep it open.</li><li>It asks to show this phone on your computer. Tap <b>Allow</b>.</li><li>Android then asks “Start recording or casting?”. Tap <b>Start now</b>.</li></ol><p class="small">Waiting up to 90 seconds…</p>', true);
-    wait.querySelectorAll('li')[0].querySelectorAll('b')[1].textContent = ph.name || 'the phone';
-    await invoke('send_to_phone', { token: ph.token, text: '@@mirror' }).catch(() => {});
-    for (let i = 0; i < 90 && !me.dead && !s; i++) {
-      await sleep(1000); s = await up();
-      if (i % 2 === 0 && !s) {
-        const st = await invoke('phone_status', { token: ph.token }).catch(() => null), l = wait.querySelector('.small');
-        if (l && st) l.textContent = st.seen == null || st.seen > 12 ? 'Fleet is not open on the phone, or it cannot reach this computer. Open Fleet on the phone (same Wi-Fi) and keep it on screen.' : 'The phone is open and got the request. On the phone tap Start now when Android asks. (' + (90 - i) + 's)';
-      }
-    }
-    if (me.dead) return;
-    if (!s) {
-      waiting('<h3>The phone did not answer</h3><p>Is Fleet open on the phone, on the same Wi-Fi as this computer? Then try again.</p>');
-      const r = document.createElement('button'); r.className = 'btn pri'; r.textContent = 'Try again'; r.onclick = () => openPhoneScreen(ph); wait.appendChild(r);
-      return;
-    }
-  }
-  waiting('<h3>Connected</h3><p>Waiting for the phone’s picture…</p><p class="small pv-log">On the phone, tap <b>Allow</b>, then <b>Start now</b>.</p>', true);
-
-  // ----- the picture
-  const draw = async () => {
-    me.busy = true;
-    while (me.latest) {
-      const u8 = me.latest; me.latest = null;
-      try {
-        const bmp = await createImageBitmap(new Blob([u8.subarray(4)], { type: 'image/jpeg' }));
-        if (cv.width !== bmp.width || cv.height !== bmp.height) { cv.width = bmp.width; cv.height = bmp.height; }
-        ctx.drawImage(bmp, 0, 0); bmp.close(); wait.hidden = true;
-      } catch {}
-    }
-    me.busy = false;
-  };
-  const ch = new T.core.Channel();
-  ch.onmessage = (buf) => { me.latest = buf instanceof ArrayBuffer ? new Uint8Array(buf) : Array.isArray(buf) ? Uint8Array.from(buf) : new Uint8Array(buf.buffer || buf); if (!me.busy) draw(); };
-  try { await invoke('phone_view', { token: ph.token, onFrame: ch }); } catch (e) { return waiting('<h3>Could not show the phone</h3><p>' + esc(nice(e)) + '</p>'); }
-  send('wake');
-  setTimeout(() => {
-    if (me.dead || wait.hidden) return;
-    const l = wait.querySelector('.pv-log'); if (l) l.textContent = 'Still nothing. ' + (me.log ? 'The phone says: ' + me.log : 'Check the phone: did you tap Allow and then Start now?');
-  }, 12000);
-
-  // ----- the mouse is a finger
-  const norm = (e) => { const r = cv.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
-  cv.onpointerdown = (e) => { cv.setPointerCapture(e.pointerId); cv.focus(); const n = norm(e); me.d = { ...n, t: Date.now() }; };
-  cv.onpointerup = (e) => {
-    const d = me.d; me.d = null; if (!d) return;
-    const n = norm(e), ms = Date.now() - d.t, far = Math.hypot(n.x - d.x, n.y - d.y) > 0.015;
-    if (!far) send(ms > 500 ? 'in.long' : 'in.tap', { x: d.x, y: d.y });
-    else send('in.swipe', { x1: d.x, y1: d.y, x2: n.x, y2: n.y, ms: Math.min(900, Math.max(80, ms)) });
-  };
-  cv.oncontextmenu = (e) => { e.preventDefault(); send('in.key', { name: 'back' }); };
-  let lastWheel = 0;
-  cv.onwheel = (e) => { e.preventDefault(); const t = Date.now(); if (t - lastWheel < 220) return; lastWheel = t; const dn = e.deltaY > 0; send('in.swipe', { x1: 0.5, y1: dn ? 0.68 : 0.32, x2: 0.5, y2: dn ? 0.32 : 0.68, ms: 200 }); };
-  cv.onkeydown = (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Backspace') { e.preventDefault(); send('in.bksp'); }
-    else if (e.key === 'Enter') { e.preventDefault(); send('in.enter'); }
-    else if (e.key === 'Escape') { e.preventDefault(); send('in.key', { name: 'back' }); }
-    else if (e.key.length === 1) { e.preventDefault(); send('in.text', { text: e.key }); }
-  };
-
-  // ----- the side panel
-  side.innerHTML = '<div class="banner" id="pv-off" hidden><b>The phone’s screen is off</b><p>Fleet turns it on when you click, type or press a button. You can also <a href="#" id="pv-wake">wake it now</a>. If the phone has a PIN, Android hides the PIN pad from screen sharing, so unlock it with your fingerprint or by hand.</p></div><div class="banner" id="pv-acc" hidden></div><div class="mc"><h3><span>Controls</span></h3><div class="pgrid"></div><div class="ptype"><input placeholder="Type on the phone" autocapitalize="none"><button>Send</button><button data-a="in.enter">↵</button><button data-a="in.bksp">⌫</button></div><p class="small">Click or drag on the screen like a finger. Scroll with the mouse wheel, right-click for Back, type with your keyboard while the screen is selected.</p></div><div class="prow"></div>';
-  const g = side.querySelector('.pgrid');
-  const act = (label, icon, m, p) => { const x = document.createElement('button'); x.className = 'pb'; x.innerHTML = ico(icon) + '<span></span>'; x.querySelector('span').textContent = label; x.onclick = () => send(m, p); g.appendChild(x); };
-  act('Wake screen', 'power', 'wake'); act('Screen off', 'lock', 'sleep'); act('Back', 'back', 'in.key', { name: 'back' }); act('Home', 'monitor', 'in.key', { name: 'home' }); act('Recents', 'layers', 'in.key', { name: 'recents' });
-  act('Quick settings', 'gear', 'in.key', { name: 'quick' }); act('Screenshot', 'camera', 'in.key', { name: 'screenshot' }); act('Power menu', 'power', 'in.key', { name: 'power' }); act('Notifications', 'alert', 'in.key', { name: 'notifications' });
-  act('Volume −', 'vol', 'vol', { dir: 'down' }); act('Volume +', 'vol', 'vol', { dir: 'up' }); act('Mute', 'vol', 'vol', { dir: 'mute' }); act('Play / pause', 'play', 'media', { cmd: 'play' });
-  const inp = side.querySelector('input'), sendT = () => { if (inp.value) { send('in.text', { text: inp.value }); inp.value = ''; } };
-  side.querySelector('.ptype button').onclick = sendT; inp.onkeydown = (e) => { if (e.key === 'Enter') sendT(); };
-  for (const x of side.querySelectorAll('[data-a]')) x.onclick = () => send(x.dataset.a);
-  const row = side.querySelector('.prow');
-  const q = (label, o) => { const x = document.createElement('button'); x.className = 'btn ghost'; x.textContent = label; x.onclick = () => { send('quality', o); toast(label, 1500, ''); }; row.appendChild(x); };
-  q('Smooth', { maxw: 540, fps: 12, q: 45 }); q('Balanced', { maxw: 720, fps: 10, q: 55 }); q('Sharp', { maxw: 1080, fps: 8, q: 75 });
-  const stop = document.createElement('button'); stop.className = 'btn ghost danger'; stop.textContent = 'Stop sharing'; stop.onclick = async () => { await send('stop'); toast('Stopped', 1500, ''); setTimeout(openPhone, 600); }; row.appendChild(stop);
-
-  const applyState = (st) => {
-    if (!st) return;
-    if (st.model) $('p-title').textContent = st.model + (st.battery != null ? ' · ' + st.battery + '%' : '');
-    const off = $('pv-off'); if (off) { off.hidden = st.screenOn !== false; const w = $('pv-wake'); if (w) w.onclick = (e) => { e.preventDefault(); send('wake'); }; }
-    const acc = $('pv-acc'); if (!acc) return;
-    acc.hidden = st.access !== false;
-    if (st.access === false) acc.innerHTML = '<b>Watching only: control is off on the phone</b><p>Click or type on the picture and the phone shows a notification. Tap it, then Installed apps › Fleet › Use Fleet. You only do this once per phone.</p>';
-  };
-  applyState((await up() || {}).info);
-  me.onEvent = (p) => { if (p.token !== ph.token) return; if (p.name === 'state') applyState(p.data); else if (p.name === 'log' && p.data) { me.log = p.data.m; const l = wait.querySelector('.pv-log'); if (l && !wait.hidden) l.textContent = p.data.m; } };
-  me.onEnd = () => { if (me.dead) return; waiting('<h3>The phone stopped sharing</h3><p>You can start it again from the phone or here.</p>'); const r = document.createElement('button'); r.className = 'btn pri'; r.textContent = 'Show screen again'; r.onclick = () => openPhoneScreen(ph); wait.appendChild(r); };
-  cv.focus();
 }
 if (T.event) {
-  T.event.listen('phone-session', (e) => { refreshPhones(); if (pv && e.payload.token === pv.ph.token && !e.payload.up && pv.onEnd) pv.onEnd(); });
-  T.event.listen('phone-event', (e) => { if (pv && pv.onEvent) pv.onEvent(e.payload); });
+  T.event.listen('phone-session', () => { refreshPhones(); });
+  T.event.listen('phone-event', () => { if (!$('phone').hidden) paintPhones(false); });
+  T.event.listen('devices-changed', (e) => {
+    const p = e.payload || {};
+    load();
+    if (p.added) toast((p.added === 1 ? '1 computer' : p.added + ' computers') + ' added from ' + (p.from || 'your phone'), 5000, '');
+  });
 }
-$('p-back').onclick = () => { if (pv) openPhone(); else { clearInterval(phoneTimer); show('list'); } };
+$('p-back').onclick = () => { clearInterval(phoneTimer); show('list'); };
 $('p-link').onclick = () => $('linkbtn').click();
 
 // ---------- trackpad (phone): a pad for the mouse, click buttons and a keyboard button ----------

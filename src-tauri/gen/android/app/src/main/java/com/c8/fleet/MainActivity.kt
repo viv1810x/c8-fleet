@@ -22,24 +22,9 @@ class MainActivity : TauriActivity() {
     FleetWidgets.refreshAsync(this)
   }
 
-  // the Android "start recording or casting?" answer arrives here; allowed means start sharing this screen
-  @Suppress("DEPRECATION")
-  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-    super.onActivityResult(requestCode, resultCode, data)
-    if (requestCode == 9 && resultCode == RESULT_OK && data != null) {
-      startForegroundService(Intent(this, ShareService::class.java).putExtra("rc", resultCode).putExtra("data", data))
-    }
-  }
-
-  override fun onNewIntent(intent: Intent) {
-    super.onNewIntent(intent)
-    if (intent.action == "fleet.control") openFleetAccess(this)
-  }
-
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    if (intent?.action == "fleet.control") openFleetAccess(this)
     askLocalNetwork()
   }
 
@@ -129,37 +114,19 @@ class MainActivity : TauriActivity() {
     fun deviceName(): String = (Build.MODEL ?: "Phone").trim()
 
     @JavascriptInterface
-    fun accessOn(): Boolean = FleetAccess.inst != null
+    fun linkActive(): Boolean = LinkService.active
 
+    // keeps the phone connected to the computer in the background (music, volume, find my phone)
     @JavascriptInterface
-    fun openAccessSettings() {
-      openFleetAccess(c)
+    fun linkStart() {
+      try { c.startForegroundService(Intent(c, LinkService::class.java)) } catch (e: Exception) {}
     }
 
     @JavascriptInterface
-    fun openAppInfo() {
-      c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-
-    @JavascriptInterface
-    fun shareActive(): Boolean = ShareService.active
-
-    // asks Android "start recording or casting with Fleet?"; the answer is handled in MainActivity.onActivityResult
-    @JavascriptInterface
-    fun shareStart() {
-      val a = c as? MainActivity ?: return
-      a.runOnUiThread {
-        val mpm = a.getSystemService(android.media.projection.MediaProjectionManager::class.java)
-        @Suppress("DEPRECATION")
-        a.startActivityForResult(mpm.createScreenCaptureIntent(), 9)
-      }
-    }
+    fun linkStop() { c.startService(Intent(c, LinkService::class.java).setAction("stop")) }
 
     @JavascriptInterface
     fun filesPath(): String = c.filesDir.absolutePath
-
-    @JavascriptInterface
-    fun shareStop() { c.startService(Intent(c, ShareService::class.java).setAction("stop")) }
 
     @JavascriptInterface
     fun mirrorOn(): Boolean = c.getSharedPreferences("fleet_native", Context.MODE_PRIVATE).getBoolean("mirror", true)

@@ -23,7 +23,6 @@ pub struct Conn {
     tx: AMutex<Sender>,
     pending: Mutex<HashMap<u32, oneshot::Sender<Reply>>>,
     next: AtomicU32,
-    sink: Mutex<Option<Channel<InvokeResponseBody>>>,
     dead: AtomicBool,
     route: &'static str,
     /// Forwarded TCP connections (SSH): channel -> bytes for the local stream. `early` holds data that arrived first.
@@ -131,7 +130,7 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
             }
         }
     };
-    let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), sink: Mutex::new(None), dead: AtomicBool::new(false), route, chans: Mutex::new(ChanState::default()) });
+    let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), dead: AtomicBool::new(false), route, chans: Mutex::new(ChanState::default()) });
     let c2 = c.clone();
     let (app2, id2) = (app.clone(), id.to_string());
     tokio::spawn(async move {

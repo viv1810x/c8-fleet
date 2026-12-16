@@ -93,6 +93,21 @@ async fn handle(app: AppHandle, link: Link, mut sock: TcpStream) {
     }
 }
 
+/// Forgets a phone's live session (it was unpaired).
+pub fn drop_session(token: &str) {
+    sessions().lock().unwrap().remove(token);
+}
+
+/// Tells a connected phone it was unpaired, then drops its session.
+pub async fn tell_unpair(token: &str) {
+    let s = sessions().lock().unwrap().get(token).cloned();
+    if let Some(s) = s {
+        let mut tx = s.tx.lock().await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), tx.send(&Msg::Req { id: 0, method: "unpair".into(), params: Value::Null })).await;
+    }
+    drop_session(token);
+}
+
 /// Which phones are connected right now, with what they last reported.
 #[tauri::command]
 pub fn phone_sessions() -> Vec<Value> {
@@ -138,7 +153,7 @@ fn bridge() -> &'static Bridge {
 /// Keeps this phone connected to the computer it is paired with (reconnecting as needed) until `phone_link_stop`.
 /// Safe to call again: it does nothing if the link is already being kept.
 #[tauri::command]
-pub async fn phone_link_run(sh: State<'_, Link>, dir: Option<String>) -> Result<(), String> {
+pub async fn phone_link_run(app: AppHandle, sh: State<'_, Link>, dir: Option<String>) -> Result<(), String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
@@ -148,7 +163,7 @@ pub async fn phone_link_run(sh: State<'_, Link>, dir: Option<String>) -> Result<
     tokio::pin!(cancelled);
     cancelled.as_mut().enable();
     tokio::select! {
-        r = link_inner(sh, dir.map(std::path::PathBuf::from)) => r,
+        r = link_inner(sh, dir.map(std::path::PathBuf::from), Some(app)) => r,
         _ = &mut cancelled => Ok(()),
     }
 }
@@ -189,7 +204,7 @@ impl Drop for Abort {
     }
 }
 
-async fn link_inner(sh: Link, dir: Option<std::path::PathBuf>) -> Result<(), String> {
+async fn link_inner(sh: Link, dir: Option<std::path::PathBuf>, app: Option<AppHandle>) -> Result<(), String> {
     let desk = crate::link::read_desk_pub(&sh).ok_or("This phone is not paired with a computer")?;
     let key = key_from_string(&desk.key).ok_or("Pair this phone with the computer again (it needs a new key)")?;
     // the Android service reads the token from its own files folder, so the phone tells us exactly where that is
@@ -206,12 +221,22 @@ async fn link_inner(sh: Link, dir: Option<std::path::PathBuf>) -> Result<(), Str
         }
     }
     loop {
-        let _ = to_computer(&order, &key).await;
+        if let Ok(true) = to_computer(&order, &key).await {
+            // the computer unpaired this phone: forget it here too
+            let name = desk.name.clone();
+            crate::link::clear_desktop(&sh);
+            let _ = std::fs::remove_file(tokdir.join("share.token"));
+            if let Some(a) = &app {
+                let _ = a.emit("unpaired", json!({ "name": name }));
+            }
+            return Ok(());
+        }
         tokio::time::sleep(Duration::from_secs(6)).await;
     }
 }
 
-async fn to_computer(order: &[String], key: &fleet_proto::Key) -> Result<(), String> {
+/// Ok(true) when the computer said this phone was unpaired.
+async fn to_computer(order: &[String], key: &fleet_proto::Key) -> Result<bool, String> {
     let mut stream = None;
     for h in order {
         if let Ok(Ok(s)) = tokio::time::timeout(Duration::from_secs(4), TcpStream::connect((h.as_str(), SESSION_PORT))).await {
@@ -237,12 +262,13 @@ async fn to_computer(order: &[String], key: &fleet_proto::Key) -> Result<(), Str
             e = ev.recv() => match e {
                 Ok((n, d)) => tx.send(&Msg::Event { name: n, data: d }).await.map_err(|e| e.to_string())?,
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(_) => return Ok(()),
+                Err(_) => return Ok(false),
             },
             m = rx.recv() => match m {
+                Ok(Msg::Req { method, .. }) if method == "unpair" => return Ok(true),
                 Ok(Msg::Req { method, params, .. }) => { let _ = b.cmd_tx.send(json!({"m": method, "p": params}).to_string()); }
                 Ok(_) => {}
-                Err(_) => return Ok(()),
+                Err(_) => return Ok(false),
             },
         }
     }
@@ -345,10 +371,12 @@ mod tests {
                     }
                 }
             }
+            // unpairing from the computer reaches the phone
+            tx.send(&Msg::Req { id: 0, method: "unpair".into(), params: Value::Null }).await.unwrap();
             (got_state, got_sync)
         });
 
-        let run = tokio::spawn(link_inner(sh, Some(dir.clone())));
+        let run = tokio::spawn(link_inner(sh, Some(dir.clone()), None));
 
         // the fake Android service: wait for the token, connect, report state, expect the command
         let tok = loop {
@@ -390,7 +418,9 @@ mod tests {
         let (state, sync) = tokio::time::timeout(Duration::from_secs(5), computer).await.expect("computer finished").unwrap();
         assert_eq!(state.unwrap()["battery"], 55);
         assert_eq!(sync.unwrap()["devices"][0]["host"], "10.0.0.9");
-        run.abort();
+        // the phone forgets the computer and stops
+        tokio::time::timeout(Duration::from_secs(5), run).await.expect("link ends after unpair").unwrap().unwrap();
+        assert!(!dir.join("desktop.json").exists(), "pairing removed on the phone");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

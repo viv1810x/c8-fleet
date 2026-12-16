@@ -182,6 +182,13 @@ pub fn serve(sh: Link) {
                 let msgs = sh.queue.lock().unwrap().remove(&tok).unwrap_or_default();
                 reply(req, 200, json!(msgs));
             }
+            ("POST", "/unpair") => {
+                sh.phones.lock().unwrap().retain(|p| p.token != tok);
+                sh.queue.lock().unwrap().remove(&tok);
+                sh.save_phones();
+                crate::share::drop_session(&tok);
+                reply(req, 200, json!({"ok": true}));
+            }
             _ => reply(req, 404, json!({"error": "?"})),
         }
     }
@@ -319,11 +326,15 @@ pub fn new_code(sh: State<Link>) {
     *sh.code.lock().unwrap() = (rand_code(), 0);
 }
 
+/// Unpairs a phone here and tells the phone, if it is connected right now. If it is not, the phone finds out the
+/// next time it checks in (the computer no longer knows it) and unpairs itself.
 #[tauri::command]
-pub fn forget_phone(sh: State<Link>, token: String) {
+pub async fn forget_phone(sh: State<'_, Link>, token: String) -> Result<(), String> {
+    crate::share::tell_unpair(&token).await;
     sh.phones.lock().unwrap().retain(|p| p.token != token);
     sh.queue.lock().unwrap().remove(&token);
     sh.save_phones();
+    Ok(())
 }
 
 #[tauri::command]
@@ -404,9 +415,35 @@ pub fn desktop_link(sh: State<Link>) -> Option<Desktop> {
     })
 }
 
+pub fn clear_desktop(sh: &Shared) {
+    let _ = std::fs::remove_file(desk_file(sh));
+}
+
+/// Unpairs this phone and tells the computer so it forgets the phone too (if it cannot be reached, the computer keeps
+/// the entry until someone removes it there).
 #[tauri::command]
-pub fn unpair_desktop(sh: State<Link>) {
-    let _ = std::fs::remove_file(desk_file(&sh));
+pub async fn unpair_desktop(sh: State<'_, Link>) -> Result<(), String> {
+    let sh = sh.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(d) = read_desk(&sh) {
+            let mut order = vec![d.host.clone()];
+            for h in &d.hosts {
+                if !order.contains(h) {
+                    order.push(h.clone());
+                }
+            }
+            let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
+            for h in order {
+                let url = format!("http://{}:{}/unpair", h, d.port);
+                if a.post(&url).set("Authorization", &format!("Bearer {}", d.token)).send_string("{}").is_ok() {
+                    break;
+                }
+            }
+        }
+        clear_desktop(&sh);
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 fn get_json(sh: &Shared, path: &str) -> Result<Value, String> {
@@ -427,6 +464,11 @@ fn get_json(sh: &Shared, path: &str) -> Result<Value, String> {
                     let _ = std::fs::write(desk_file(sh), serde_json::to_string(&d).unwrap_or_default());
                 }
                 return serde_json::from_str(&r.into_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string());
+            }
+            Err(ureq::Error::Status(401, _)) => {
+                // the computer does not know this phone any more: it was unpaired there
+                clear_desktop(sh);
+                return Err("UNPAIRED".into());
             }
             Err(e) => last = e.to_string(),
         }
@@ -452,4 +494,31 @@ pub async fn desktop_devices(sh: State<'_, Link>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || get_json(&sh, "/devices"))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A phone unpairs itself: the computer forgets it, and a later check-in with the old token is refused.
+    #[test]
+    fn phone_unpair_reaches_the_computer() {
+        let dir = std::env::temp_dir().join(format!("fleet-unpair-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sh: Link = Arc::new(Shared::new(dir.clone()));
+        sh.phones.lock().unwrap().push(Phone { token: "abc".into(), name: "Test phone".into(), ip: String::new(), adb: String::new(), key: String::new() });
+        let s2 = sh.clone();
+        std::thread::spawn(move || serve(s2));
+        std::thread::sleep(Duration::from_millis(400));
+        let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
+        let url = |p: &str| format!("http://127.0.0.1:{PORT}{p}");
+        assert!(a.get(&url("/inbox")).set("Authorization", "Bearer abc").call().is_ok(), "paired phone is accepted");
+        assert!(a.post(&url("/unpair")).set("Authorization", "Bearer abc").send_string("{}").is_ok());
+        assert!(sh.phones.lock().unwrap().is_empty(), "computer forgot the phone");
+        match a.get(&url("/inbox")).set("Authorization", "Bearer abc").call() {
+            Err(ureq::Error::Status(401, _)) => {}
+            other => panic!("expected 401, got {:?}", other.map(|r| r.status())),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

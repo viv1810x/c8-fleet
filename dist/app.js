@@ -402,7 +402,7 @@ async function renderDesktopLink() {
     const c = box('<b>' + esc(ph.name) + '</b><p>' + esc(ph.ip || 'address unknown') + '</p>');
     btn(c, 'Open phone controls', openPhone, 'pri');
     btn(c, 'Send text to the phone', () => ask('Send to ' + ph.name, [['Text']], 'Send', async ([t]) => { if (t) { await invoke('send_to_phone', { token: ph.token, text: t }); toast('Queued. The phone gets it while Fleet is open.', 3500, ''); } }));
-    btn(c, 'Unpair', async () => { await invoke('forget_phone', { token: ph.token }); renderLink(); });
+    btn(c, 'Unpair', async () => { await invoke('forget_phone', { token: ph.token }); renderLink(); toast(ph.name + ' unpaired on both ends.', 3500, ''); });
   }
 }
 async function renderPhoneLink() {
@@ -421,7 +421,7 @@ async function renderPhoneLink() {
         await load(); toast(n + ' added. Passwords are not copied, Fleet asks for them when you connect.', 6000, '');
       } catch (e) { toast(nice(e), 6000); }
     }, 'pri');
-    btn(b, 'Unpair', async () => { stopLink(); await invoke('unpair_desktop'); startInbox(); renderLink(); });
+    btn(b, 'Unpair', () => sheet('Unpair from ' + dl.name + '?', [['Unpair', async () => { stopLink(); await invoke('unpair_desktop'); startInbox(); renderLink(); toast('Unpaired. ' + dl.name + ' forgot this phone too.', 4000, ''); }, 'danger']], 'Both sides forget each other. You can pair again any time by scanning the code.'));
   } else {
     const b = box('<b>Pair with a computer</b><p>Open Fleet on the computer, click the link icon, and scan the code it shows. You only pair once.</p>');
     btn(b, 'Scan QR code', scanAny, 'pri');
@@ -503,9 +503,17 @@ function startInbox() {
         if (m.startsWith('@@')) continue;
         sheet('From the computer', [[m.length > 80 ? m.slice(0, 80) + '…' : m, null], ['Copy', () => navigator.clipboard && navigator.clipboard.writeText(m)]]);
       }
-    } catch {}
+    } catch (e) { if (String(e).includes('UNPAIRED')) wasUnpaired(); }
   }, 3000);
 }
+// the computer unpaired this phone: forget the computer here too
+let unpairedAt = 0;
+function wasUnpaired() {
+  if (Date.now() - unpairedAt < 5000) return; unpairedAt = Date.now();
+  stopLink(); toast('This phone was unpaired on the computer.', 5000, '');
+  if (!$('link').hidden) renderLink();
+}
+if (T.event) T.event.listen('unpaired', wasUnpaired);
 $('linkbtn').onclick = openLink;
 $('l-back').onclick = () => { clearInterval(linkTimer); show('list'); };
 
@@ -926,7 +934,7 @@ function intro(first) {
 }
 
 (async () => {
-  try { isDesktop = await invoke('is_desktop'); if (!isDesktop) { startInbox(); startLink(); } } catch {}
+  try { isDesktop = await invoke('is_desktop'); if (!isDesktop) { startInbox(); startLink(); } else setInterval(refreshPhones, 5000); } catch {}
   show('list'); await load(); refreshPhones();
   if (store.get('fleetIntro') !== '2') intro(true);
 })();
@@ -1119,7 +1127,7 @@ async function paintPhones(force) {
     const mk = (label, fn, cls) => { const x = document.createElement('button'); x.className = 'btn ghost' + (cls ? ' ' + cls : ''); x.textContent = label; x.onclick = fn; row.appendChild(x); };
     if (up) mk(st.ringing ? 'Stop ringing' : 'Find my phone', () => send('find', { on: !st.ringing }));
     mk('Send text', () => ask('Send to ' + (ph.name || 'the phone'), [['Text']], 'Send', async ([t]) => { if (t) { await invoke('send_to_phone', { token: ph.token, text: t }); toast('Queued. The phone gets it while Fleet is open.', 3500, ''); } }));
-    mk('Unpair', () => sheet('Unpair ' + (ph.name || 'this phone') + '?', [['Unpair', async () => { await invoke('forget_phone', { token: ph.token }); paintPhones(true); }, 'danger']], 'It will have to scan the code again to reconnect.'), 'danger');
+    mk('Unpair', () => sheet('Unpair ' + (ph.name || 'this phone') + '?', [['Unpair', async () => { await invoke('forget_phone', { token: ph.token }); paintPhones(true); toast((ph.name || 'The phone') + ' unpaired on both ends.', 3500, ''); }, 'danger']], 'Both sides forget each other. The phone has to scan the code again to reconnect.'), 'danger');
   }
   if (phones.length) {
     const more = document.createElement('button'); more.className = 'btn ghost'; more.textContent = 'Pair another phone'; more.style.marginTop = '12px';

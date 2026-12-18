@@ -13,3 +13,4 @@ fleet-qr/target/
 dist-release/
 .claude/worktrees/
 website/downloads/
+fleet-web/target/

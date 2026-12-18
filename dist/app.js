@@ -10,7 +10,8 @@ let devices = [], status = {}, editing = null, editRelay = '', remoteState = {};
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
 let tab = store.get('fleetTab') === 'server' ? 'server' : 'pc';
-const isMobile = () => !!T.barcodeScanner;
+const WEB = !!window.FLEET_WEB;
+const isMobile = () => !!T.barcodeScanner || !!window.FLEET_WEB_PHONE;
 const FLEET_DOWNLOAD = ((window.FLEET_CONFIG || {}).downloadUrl || '').trim();
 async function openDownload() { try { await invoke('open_url', { url: FLEET_DOWNLOAD }); } catch (e) { toast('Could not open the page. Visit ' + FLEET_DOWNLOAD, 8000); } }
 if (!isMobile()) document.body.classList.add('desktop');
@@ -162,7 +163,7 @@ for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { t
 $('add').onclick = () => {
   if (!isMobile()) return edit(null);
   sheet(tab === 'pc' ? 'Add a computer' : 'Add a server', [
-    ['Scan a QR code', scanAny, '', 'scan'],
+    ...(T.barcodeScanner ? [['Scan a QR code', scanAny, '', 'scan']] : []),
     ['Paste a link', () => ask('Paste the link', [['fleet://add?…']], 'Add', ([v]) => handleScan(v)), '', 'paste'],
     ['Enter details by hand', () => edit(null), '', 'edit'],
   ], 'On the machine, run fleet-qr in a terminal to show its code.');
@@ -327,6 +328,7 @@ function ask(title, fields, ok, go, opts = {}) {
 let scanning = false;
 async function scanAny() {
   const bs = T.barcodeScanner;
+  if (!bs && WEB) return ask('Paste the link', [['fleet://add?…']], 'Add', ([v]) => handleScan(v));
   if (!bs) return toast('QR scanning is only available in the phone app.');
   try {
     let p = await bs.checkPermissions(); if (p !== 'granted') p = await bs.requestPermissions();
@@ -692,18 +694,19 @@ function filesCard() {
 async function download(path, name, size) {
   const N = window.FleetNative, native = !!(N && N.saveBegin);
   if (native && !N.saveBegin(name)) return toast('Could not create the file in Downloads.');
-  let off = 0, first = true, ok = false, where = '';
+  let off = 0, first = true, ok = false, where = ''; const webParts = [];
   try {
     for (;;) {
       toast('Downloading ' + name + (size ? ' · ' + Math.min(100, Math.round(off / size * 100)) + '%' : ''), 60000, '');
       const r = await A('fs.read', { path, offset: off, len: 524288 });
       const n = Math.floor(r.data.length / 4 * 3) - (r.data.endsWith('==') ? 2 : r.data.endsWith('=') ? 1 : 0);
-      if (native) { if (!N.saveChunk(r.data)) throw new Error('Could not write the file'); } else where = await invoke('save_chunk', { name, data: r.data, first });
+      if (native) { if (!N.saveChunk(r.data)) throw new Error('Could not write the file'); } else if (WEB) { webParts.push(Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0))); } else where = await invoke('save_chunk', { name, data: r.data, first });
       first = false; off += n; if (r.eof || n === 0) break;
     }
     ok = true;
   } catch (e) { toast('Download failed: ' + agentErr(e), 6000); }
   if (native) where = N.saveEnd(ok);
+  if (WEB && ok) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(webParts)); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000); where = 'your Downloads'; }
   if (ok) toast('Saved to ' + (where || 'Downloads'), 5000, '');
 }
 $('m-back').onclick = () => { clearInterval(mTimer); show('list'); load(); };
@@ -934,7 +937,7 @@ function intro(first) {
 }
 
 (async () => {
-  try { isDesktop = await invoke('is_desktop'); if (!isDesktop) { startInbox(); startLink(); } else setInterval(refreshPhones, 5000); } catch {}
+  try { isDesktop = await invoke('is_desktop'); if (WEB) {} else if (!isDesktop) { startInbox(); startLink(); } else setInterval(refreshPhones, 5000); } catch {}
   show('list'); await load(); refreshPhones();
   if (store.get('fleetIntro') !== '2') intro(true);
 })();
@@ -1073,6 +1076,7 @@ function fillFromScan(nd) {
 let phones = [], live = {}, phoneTimer = null, phoneSig = '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function refreshPhones() {
+  if (WEB) return;
   if (!isDesktop) return;
   try { phones = (await invoke('pairing_info')).phones || []; } catch { phones = []; }
   try { live = {}; for (const x of await invoke('phone_sessions')) live[x.token] = x.info || {}; } catch {}

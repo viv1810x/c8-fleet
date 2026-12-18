@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Fleet">
+<meta name="theme-color" content="#0a0b0e">
+<link rel="apple-touch-icon" href="web-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Fleet</title>
+<style>
+html,body{margin:0;height:100%;background:#0a0b0e;color:#e8eaf0;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{display:grid;place-items:center;background:radial-gradient(900px 500px at 20% -10%,#1d3a8a55,transparent),radial-gradient(700px 500px at 100% 110%,#ffb02e22,transparent),#0a0b0e}
+form{width:min(360px,88vw);background:#14161bcc;border:1px solid #23262e;border-radius:20px;padding:28px 24px;text-align:center}
+img{width:72px;height:72px;border-radius:18px}
+h1{margin:12px 0 4px;font-size:24px}
+p{margin:0 0 18px;color:#9aa3b2;font-size:14px}
+input{width:100%;box-sizing:border-box;padding:13px 14px;border-radius:12px;border:1px solid #2c303a;background:#0e1014;color:#fff;font-size:16px;outline:none}
+input:focus{border-color:#5b8cff}
+button{margin-top:12px;width:100%;padding:13px;border:0;border-radius:12px;background:linear-gradient(90deg,#4a86ff,#7aa2ff);color:#fff;font-size:16px;font-weight:600}
+#e{min-height:20px;margin-top:10px;color:#ff7b7b;font-size:14px}
+</style></head><body>
+<form id="f">
+  <img src="web-icon.png" alt="">
+  <h1>Fleet</h1>
+  <p id="m">Checking…</p>
+  <input id="p" type="password" autocomplete="current-password" placeholder="Password" autofocus>
+  <input id="p2" type="password" autocomplete="new-password" placeholder="Type it again" hidden>
+  <button id="b">Continue</button>
+  <div id="e"></div>
+</form>
+<script>
+const $ = (i) => document.getElementById(i);
+let setup = false;
+fetch('/api/auth').then((r) => r.json()).then((j) => {
+  if (j.state === 'ok') return location.reload();
+  setup = j.state === 'setup';
+  $('m').textContent = setup ? 'First time here. Choose a password to protect your computers (8 or more characters).' : 'Enter your password to continue.';
+  $('p2').hidden = !setup;
+  $('p').autocomplete = setup ? 'new-password' : 'current-password';
+});
+$('f').onsubmit = async (ev) => {
+  ev.preventDefault(); $('e').textContent = '';
+  if (setup && $('p').value !== $('p2').value) return ($('e').textContent = 'The two passwords are different.');
+  $('b').disabled = true;
+  try {
+    const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: $('p').value }) });
+    const j = await r.json();
+    if (r.ok) return location.reload();
+    $('e').textContent = j.error || 'Could not sign in.';
+  } catch { $('e').textContent = 'Could not reach the server.'; }
+  $('b').disabled = false;
+};
+</script></body></html>

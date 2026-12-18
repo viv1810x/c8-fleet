@@ -1,3 +1,5 @@
+.web #linkbtn{display:none!important}
+#webbar{position:fixed;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);z-index:99;background:#b4540a;color:#fff;font-size:13px;padding:6px 14px;border-radius:999px}
 :root{
   --bg:#0a0b0e;--s1:#14161b;--s2:#1c1f26;--s3:#262a33;--line:#23262e;
   --tx:#f4f5f7;--tx2:#9aa1ad;--tx3:#6c7380;

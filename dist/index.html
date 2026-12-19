@@ -57,6 +57,8 @@
     </div>
     <p class="note">Leave the password empty and Fleet asks for it when you connect.</p>
 
+    <button type="button" id="e-more" class="set-link fold"><span>More options</span><small>Wake, remote link, Fleet Agent</small></button>
+    <div id="adv" hidden>
     <div class="sec">Remote desktop</div>
     <div class="grp">
       <label class="f col"><span>Link to open</span><input name="ctrlUrl" placeholder="vnc://host:5900, rdp://host or https://…" autocapitalize="none" autocorrect="off"></label>
@@ -79,6 +81,7 @@
       <label class="f"><span>Tunnel address</span><input name="agentHost" placeholder="fleet.example.com (optional)" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     </div>
     <p class="note">The agent gives you the screen, power, sound, files and more. Run fleet-qr on the machine and scan its code. A tunnel address lets you reach it from outside your home network.</p>
+    </div>
     <button type="button" id="e-delete" class="btn danger">Delete machine</button>
   </form>
 </div>

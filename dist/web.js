@@ -2,7 +2,9 @@
 (() => {
   window.FLEET_WEB = true;
   const coarse = !(window.matchMedia && matchMedia('(pointer:fine)').matches);
-  window.FLEET_WEB_PHONE = innerWidth < 820 || coarse;
+  const q = new URLSearchParams(location.search);
+  window.FLEET_WEB_PHONE = q.has('desktop') ? false : q.has('phone') ? true : innerWidth < 820 || coarse;
+  if (navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches)) document.documentElement.classList.add('standalone');
   document.addEventListener('DOMContentLoaded', () => document.body.classList.add('web'));
 
   let ws = null, nextId = 1, nextCh = 1, fails = 0, ready = null;

@@ -1,11 +1,7 @@
 const T = window.__TAURI__;
 const invoke = (c, a) => T.core.invoke(c, a);
 const $ = (id) => document.getElementById(id);
-const show = (id) => {
-  const dt = document.body.classList.contains('desktop');
-  for (const s of document.querySelectorAll('.screen')) s.hidden = dt && s.id === 'list' ? false : s.id !== id;
-  if (dt) $('welcome').hidden = id !== 'list';
-};
+const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
 let devices = [], status = {}, editing = null, editRelay = '', remoteState = {};
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
@@ -14,7 +10,10 @@ const WEB = !!window.FLEET_WEB;
 const isMobile = () => !!T.barcodeScanner || !!window.FLEET_WEB_PHONE;
 const FLEET_DOWNLOAD = ((window.FLEET_CONFIG || {}).downloadUrl || '').trim();
 async function openDownload() { try { await invoke('open_url', { url: FLEET_DOWNLOAD }); } catch (e) { toast('Could not open the page. Visit ' + FLEET_DOWNLOAD, 8000); } }
-if (!isMobile()) document.body.classList.add('desktop');
+// one design everywhere: the phone layout, centred on wide screens. These two only tune mouse and speed.
+const DESK = !isMobile();
+if (DESK) document.body.classList.add('mouse');
+if (DESK && !WEB) document.body.classList.add('perf');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 // ---------- icons ----------
@@ -84,12 +83,10 @@ function render() {
     const pc = tab === 'pc';
     $('eico').innerHTML = ico(pc ? 'monitor' : 'server');
     $('etitle').textContent = pc ? 'No computers yet' : 'No servers yet';
-    $('etext').textContent = isMobile()
-      ? 'On the machine, open a terminal and run fleet-qr, then scan the code it shows.'
-      : 'Add the machines you want to reach. Open a terminal, wake them, or jump into remote desktop.';
-    $('ecta').textContent = isMobile() ? 'Scan a QR code' : (pc ? 'Add a computer' : 'Add a server');
-    $('ecta').onclick = () => (isMobile() ? scanAny() : edit(null));
-    $('emanual').hidden = !isMobile(); $('emanual').onclick = () => edit(null);
+    $('etext').textContent = 'On the machine, run fleet-qr --link in a terminal. Then add it here.';
+    $('ecta').textContent = pc ? 'Add a computer' : 'Add a server';
+    $('ecta').onclick = addFlow;
+    $('emanual').hidden = true;
     $('add').hidden = true;
     return;
   }
@@ -160,20 +157,22 @@ async function openCtrl(d) {
   catch (e) { toast('Could not open it. For vnc:// or rdp:// links you need a VNC or RDP app installed.', 6000); }
 }
 for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { tab = b.dataset.g; store.set('fleetTab', tab); render(); };
-$('add').onclick = () => {
-  if (!isMobile()) return edit(null);
-  sheet(tab === 'pc' ? 'Add a computer' : 'Add a server', [
-    ...(T.barcodeScanner ? [['Scan a QR code', scanAny, '', 'scan']] : []),
-    ['Paste a link', () => ask('Paste the link', [['fleet://add?…']], 'Add', ([v]) => handleScan(v)), '', 'paste'],
-    ['Enter details by hand', () => edit(null), '', 'edit'],
-  ], 'On the machine, run fleet-qr in a terminal to show its code.');
-};
+// One way to add a machine, the same on a phone, in the browser and on a computer.
+function addFlow() {
+  const pc = tab === 'pc';
+  ask(pc ? 'Add a computer' : 'Add a server', [['Paste the link here']], 'Add', ([v]) => (v ? handleScan(v) : toast('Paste the link first, or scan the code.', 3000, '')), { sub: 'On the machine, run  fleet-qr --link  and paste what it shows.' });
+  const p = $('panel'), cancel = p.querySelector('.cancel');
+  if (T.barcodeScanner) { const b = document.createElement('button'); b.innerHTML = ico('scan') + '<span>Scan a QR code instead</span>'; b.onclick = () => { $('sheet').hidden = true; scanAny(); }; p.insertBefore(b, cancel); }
+  const m = document.createElement('button'); m.innerHTML = ico('edit') + '<span>Enter the details by hand</span>'; m.onclick = () => { $('sheet').hidden = true; edit(null); }; p.insertBefore(m, cancel);
+}
+$('add').onclick = addFlow;
 $('help').onclick = () => intro(false);
 
 // ---------- edit ----------
 const f = () => $('form').elements;
 function edit(d) {
   editing = d; const e = f();
+  $('adv').hidden = true; $('e-more').hidden = false; $('e-more').onclick = () => { $('adv').hidden = false; $('e-more').hidden = true; };
   const v = d || { kind: 'Linux', ssh: true, sshPort: 22, group: tab };
   e.name.value = v.name || ''; e.host.value = v.host || ''; e.kind.value = v.kind === 'Server' ? 'Linux' : (v.kind || 'Linux'); e.group.value = groupOf(v);
   e.ssh.checked = !!v.ssh; e.sshPort.value = v.sshPort || 22; e.user.value = v.user || '';
@@ -569,29 +568,21 @@ function openMachine(d) {
 }
 let statsBox = null, mediaBox = null;
 function buildControls() {
-  const desk = document.body.classList.contains('desktop');
-  if (!desk) {
-    const sc = card('This machine'); sc.el.classList.add('wide'); statsBox = sc.body; loadStats();
-    powerCard(); soundCard(); mediaCard(); brightnessCard(); awakeCard(); procsCard(); filesCard(); $('m-body').lastElementChild.classList.add('wide');
-    return;
-  }
-  // on the computer the page is split into tabs so it is not one long wall of boxes
+  // the page is split into tabs, so it is never one long wall of boxes (phone, computer and browser alike)
   const bar = document.createElement('div'); bar.className = 'tabs2'; $('m-body').appendChild(bar);
   const secs = {};
   const sect = (id, label) => {
     const d = document.createElement('div'); d.className = 'tsec'; d.hidden = id !== 'ov'; $('m-body').appendChild(d); secs[id] = d;
     const b = document.createElement('button'); b.textContent = label; b.className = id === 'ov' ? 'on' : '';
-    b.onclick = () => { for (const k in secs) secs[k].hidden = k !== id; for (const x of bar.querySelectorAll('button')) x.classList.toggle('on', x === b); };
+    b.onclick = () => { for (const k in secs) secs[k].hidden = k !== id; for (const x of bar.querySelectorAll('button')) x.classList.toggle('on', x === b); store.set('fleetMTab', id); };
     bar.appendChild(b); return b;
   };
-  sect('ov', 'Overview'); const bf = sect('files', 'Files'); sect('procs', 'Programs'); const bm = sect('more', 'More');
-  secTarget = secs.ov; const sc = card('This machine'); sc.el.classList.add('wide'); statsBox = sc.body; loadStats();
-  powerCard(); soundCard(); mediaCard();
+  sect('ov', 'Overview'); sect('ctl', 'Controls'); sect('files', 'Files'); sect('procs', 'Programs');
+  secTarget = secs.ov; const sc = card('This machine'); sc.el.classList.add('wide'); statsBox = sc.body; loadStats(); powerCard();
+  secTarget = secs.ctl; soundCard(); mediaCard(); brightnessCard(); awakeCard();
   secTarget = secs.files; filesCard(); secs.files.lastElementChild.classList.add('wide');
   secTarget = secs.procs; procsCard(); secs.procs.lastElementChild.classList.add('wide');
-  secTarget = secs.more; brightnessCard(); awakeCard();
   secTarget = null;
-  setTimeout(() => { if (!secs.more.children.length) bm.hidden = true; }, 2500);
 }
 async function loadStats() {
   const box = statsBox; if (!box) return;
@@ -993,7 +984,7 @@ function openSettings() {
     x.onclick = () => { usePalette(p); for (const y of grid.querySelectorAll('.pal')) y.classList.toggle('on', y === x); render(); };
     grid.appendChild(x);
   }
-  const ap = sec('Fine tuning');
+  const ap = sec('Fine tuning'); const apH = ap.previousSibling;
   seg(ap, 'Theme', 'theme', [['auto', 'Auto'], ['dark', 'Dark'], ['black', 'Black'], ['light', 'Light']], 'lookTheme');
   const ar = document.createElement('div'); ar.className = 'set-r'; ar.innerHTML = '<label>Accent colour</label><div class="sw-row"></div>'; ap.appendChild(ar);
   for (const n of Object.keys(ACCENTS)) { const s = document.createElement('button'); s.className = 'swatch' + (LOOK.accent === n ? ' on' : ''); s.style.background = ACCENTS[n][0]; s.setAttribute('aria-label', n); s.onclick = () => { LOOK.accent = n; store.set('lookAccent', n); applyLook(); for (const y of ar.querySelectorAll('.swatch')) y.classList.toggle('on', y === s); }; ar.querySelector('.sw-row').appendChild(s); }
@@ -1001,6 +992,9 @@ function openSettings() {
   seg(ap, 'Corners', 'shape', [['sharp', 'Sharp'], ['soft', 'Soft'], ['round', 'Round']], 'lookShape');
   seg(ap, 'Spacing', 'density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], 'lookDensity');
   b.insertAdjacentHTML('beforeend', '<div class="prev"><div class="ico">' + ico('monitor') + '</div><div><b>Preview</b><span>Changes apply right away</span></div></div>');
+  const fold = document.createElement('button'); fold.className = 'set-link fold'; fold.innerHTML = '<span>Fine tuning</span><small>Accent, corners, spacing</small>'; apH.hidden = ap.hidden = true; for (const p of b.querySelectorAll('.prev')) p.hidden = true;
+  fold.onclick = () => { apH.hidden = ap.hidden = false; for (const p of b.querySelectorAll('.prev')) p.hidden = false; fold.remove(); };
+  b.insertBefore(fold, apH);
   const ab = sec('More');
   const link = (t, small, fn) => { const x = document.createElement('button'); x.className = 'set-link'; x.innerHTML = '<span></span><small></small>'; x.firstChild.textContent = t; x.lastChild.textContent = small || ''; x.onclick = fn; ab.appendChild(x); };
   if (isMobile() && FLEET_DOWNLOAD) link('Get Fleet for your computer', 'Open the download page', openDownload);
@@ -1014,11 +1008,7 @@ $('setbtn').onclick = openSettings;
 $('s-back').onclick = () => show('list');
 
 // ---------- desktop extras ----------
-if (document.body.classList.contains('desktop')) {
-  $('welcome').hidden = false;
-  document.querySelector('.w-ico').innerHTML = ico('layers');
-  $('w-add').onclick = () => edit(null);
-  $('w-link').onclick = () => $('linkbtn').click();
+if (DESK) {
   document.addEventListener('keydown', (e) => {
     const inField = /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
     if ((e.ctrlKey || e.metaKey) && e.key === 'n') { e.preventDefault(); edit(null); }
@@ -1081,7 +1071,7 @@ async function refreshPhones() {
   try { phones = (await invoke('pairing_info')).phones || []; } catch { phones = []; }
   try { live = {}; for (const x of await invoke('phone_sessions')) live[x.token] = x.info || {}; } catch {}
   const pc = $('phonecard');
-  if (!document.body.classList.contains('desktop')) { pc.hidden = true; pc.textContent = ''; return; }
+  pc.hidden = true; pc.textContent = ''; if (1) return; // the Phone button in the header opens this page; one entry is enough
   pc.hidden = false; pc.textContent = '';
   const on = phones.filter((p) => live[p.token]).length;
   const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button');

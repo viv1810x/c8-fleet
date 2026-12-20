@@ -8,6 +8,8 @@ wake a sleeping PC, and reach power, sound, files and running programs, from you
 - **No account, no cloud, no tracking.** Fleet talks straight to your machines, encrypted end to end.
   See [PRIVACY.md](PRIVACY.md) for exactly what data Fleet handles.
 
+Website: <https://viv1810x.github.io/c8-fleet/>
+
 Fleet also pairs your phone with your computer: the phone's notifications show on the computer, and the computer can
 play, pause and skip its music, change its volume and make it ring.
 

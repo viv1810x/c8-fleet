@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-proto"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "blake2 0.10.6",
  "serde_json",
@@ -711,7 +711,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-web"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "axum",
  "base64",

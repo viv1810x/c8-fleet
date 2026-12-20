@@ -7,7 +7,7 @@ This page names every piece of data Fleet touches, where it is kept and where it
 (Android), the computer app (Linux, Mac, Windows), Fleet Agent (the service on each machine) and Fleet Web (the optional
 browser version you host yourself).
 
-Last updated: 19 December 2026, for Fleet 1.0.
+Last updated: 20 December 2026, for Fleet 1.1.
 
 ## What Fleet keeps on your device
 

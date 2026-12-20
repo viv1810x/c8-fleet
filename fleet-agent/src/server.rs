@@ -206,7 +206,13 @@ async fn tcp_open(p: &Value, conn: &Arc<Conn>) -> Result<Value, String> {
     if conn.chans.lock().unwrap().len() >= 16 {
         return Err("Too many open connections".into());
     }
-    let sock = TcpStream::connect(("127.0.0.1", port)).await.map_err(|_| format!("Nothing is listening on port {port} on this machine. Is SSH turned on?"))?;
+    let sock = TcpStream::connect(("127.0.0.1", port)).await.map_err(|_| {
+        if cfg!(windows) {
+            format!("Nothing is listening on port {port} on this PC. For the terminal, turn on OpenSSH Server in Windows Settings (System, Optional features).")
+        } else {
+            format!("Nothing is listening on port {port} on this machine. Is SSH turned on?")
+        }
+    })?;
     let _ = sock.set_nodelay(true);
     let (mut rd, mut wr) = sock.into_split();
     let ch = conn.next_ch.fetch_add(1, Ordering::Relaxed);

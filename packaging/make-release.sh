@@ -28,5 +28,6 @@ cp -r "$ROOT/dist" "$S/fleet-web-linux-x86_64/www"
 tar -C "$S" -czf "$OUT/fleet-web-linux-x86_64.tar.gz" fleet-web-linux-x86_64
 
 cp "$ROOT/install.sh" "$OUT/install.sh"
+# install.ps1 (the Windows agent's installer) is attached to the release by the GitHub build
 ( cd "$OUT" && sha256sum fleet-linux-x86_64.tar.gz fleet-web-linux-x86_64.tar.gz > SHA256SUMS )
 ls -la "$OUT"

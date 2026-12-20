@@ -49,6 +49,9 @@ fn listening(port: u16) -> bool {
 }
 
 fn sshd_port() -> u16 {
+    #[cfg(windows)]
+    let mut files = vec![format!("{}\\ssh\\sshd_config", env::var("ProgramData").unwrap_or_else(|_| "C:\\ProgramData".into()))];
+    #[cfg(not(windows))]
     let mut files = vec!["/etc/ssh/sshd_config".to_string()];
     if let Ok(rd) = fs::read_dir("/etc/ssh/sshd_config.d") {
         let mut v: Vec<String> = rd.flatten().map(|e| e.path().to_string_lossy().to_string()).collect();
@@ -71,6 +74,9 @@ fn sshd_port() -> u16 {
 }
 
 fn has_desktop() -> bool {
+    if cfg!(windows) {
+        return true;
+    }
     ["/usr/share/xsessions", "/usr/share/wayland-sessions"].iter().any(|d| fs::read_dir(d).map(|mut r| r.next().is_some()).unwrap_or(false))
 }
 
@@ -94,7 +100,8 @@ pub fn run(args: Vec<String>) {
             _ => { eprintln!("Unknown option {k}\n\n{HELP}"); std::process::exit(2); }
         }
     }
-    let route = out("ip", &["-4", "route", "get", "1.1.1.1"]).unwrap_or_default();
+    let win = cfg!(windows);
+    let route = if win { String::new() } else { out("ip", &["-4", "route", "get", "1.1.1.1"]).unwrap_or_default() };
     let tok: Vec<&str> = route.split_whitespace().collect();
     let after = |w: &str| tok.iter().position(|t| *t == w).and_then(|i| tok.get(i + 1)).map(|s| s.to_string());
     let mac_os = cfg!(target_os = "macos");
@@ -102,7 +109,7 @@ pub fn run(args: Vec<String>) {
     let mac_dev = if mac_os { out("route", &["-n", "get", "default"]).and_then(|s| s.lines().find_map(|l| l.trim().strip_prefix("interface:").map(|v| v.trim().to_string()))) } else { None };
     let host = host
         .or_else(|| after("src"))
-        .or_else(|| if mac_os { None } else { out("hostname", &["-I"]).and_then(|s| s.split_whitespace().next().map(String::from)) })
+        .or_else(|| if mac_os || win { None } else { out("hostname", &["-I"]).and_then(|s| s.split_whitespace().next().map(String::from)) })
         .or_else(|| {
             let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?; // no packet is sent
             s.connect("192.0.2.1:9").ok()?;
@@ -110,16 +117,22 @@ pub fn run(args: Vec<String>) {
         })
         .unwrap_or_else(|| { eprintln!("Could not work out this machine's address. Use --host."); std::process::exit(1) });
     let name: String = name.unwrap_or_else(crate::sys::hostname);
-    let user = user.or_else(|| env::var("USER").ok()).unwrap_or_default();
+    let user = user.or_else(|| env::var(if win { "USERNAME" } else { "USER" }).ok()).unwrap_or_default();
     let port = port.unwrap_or_else(sshd_port);
     let group: String = group.unwrap_or_else(|| if mac_os || has_desktop() { "pc".into() } else { "server".into() });
     let mac = mac.or_else(|| fs::read_to_string(format!("/sys/class/net/{}/address", after("dev")?)).ok().map(|s| s.trim().to_string())).or_else(|| {
         let text = out("ifconfig", &[mac_dev.as_deref()?])?;
         text.lines().find_map(|l| l.trim().strip_prefix("ether ").map(|v| v.trim().to_string()))
+    }).or_else(|| {
+        // Windows: the network adapter that has our address (for Wake-on-LAN)
+        if !win || !host.chars().all(|c| c.is_ascii_digit() || c == '.') { return None; }
+        let m = out("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &format!("(Get-NetAdapter -InterfaceIndex (Get-NetIPAddress -IPAddress '{host}').InterfaceIndex).MacAddress")])?;
+        let m = m.lines().next()?.trim().replace('-', ":");
+        (m.len() == 17).then_some(m)
     });
     let ssh = listening(port);
 
-    let mut link = format!("fleet://add?n={}&h={}&k={}&g={}&p={}&s={}", pct(&name), pct(&host), pct(&kind.unwrap_or_else(|| if mac_os { "Mac".into() } else { "Linux".into() })), pct(&group), port, if ssh { 1 } else { 0 });
+    let mut link = format!("fleet://add?n={}&h={}&k={}&g={}&p={}&s={}", pct(&name), pct(&host), pct(&kind.unwrap_or_else(|| if mac_os { "Mac".into() } else if win { "Windows".into() } else { "Linux".into() })), pct(&group), port, if ssh { 1 } else { 0 });
     if !user.is_empty() { link += &format!("&u={}", pct(&user)); }
     if let Some(m) = &mac { link += &format!("&m={}", pct(m)); }
     if agent {
@@ -156,14 +169,18 @@ pub fn run(args: Vec<String>) {
     println!("  user {user}{}", mac.as_deref().map(|m| format!(", MAC {m}")).unwrap_or_default());
     if agent { println!("  Fleet Agent key included: keep this code private."); }
     if !listening(PORT) && agent { println!("\n  The agent is not running yet. Start it with:  fleet-agent install-service"); }
-    if !ssh { println!("  (No SSH server on port {port}; the terminal tab will be off. Controls and screen work through the agent.)"); }
+    if !ssh {
+        println!("  (No SSH server on port {port}; the terminal tab will be off. Controls and screen work through the agent.)");
+        if win { println!("  (For the terminal, turn on OpenSSH Server: Windows Settings, System, Optional features.)"); }
+    }
     if agent { println!("  {}", if tailscale_ip().is_some() { "Tailscale address included: works away from home when Tailscale is on." } else { "Home network only. For away from home, install Tailscale here and on your phone, then run this again." }); }
     println!("\n  In Fleet on your phone: tap Add, then Scan a QR code. In a browser or on a computer: run  fleet-qr --link  and paste it.");
 }
 
 /// This machine's Tailscale IPv4 address, if Tailscale is installed and connected.
 fn tailscale_ip() -> Option<String> {
-    let o = std::process::Command::new("tailscale").args(["ip", "-4"]).stderr(std::process::Stdio::null()).output().ok()?;
+    let run = |program: &str| std::process::Command::new(program).args(["ip", "-4"]).stderr(std::process::Stdio::null()).output().ok();
+    let o = run("tailscale").or_else(|| if cfg!(windows) { run("C:\\Program Files\\Tailscale\\tailscale.exe") } else { None })?;
     let ip = String::from_utf8_lossy(&o.stdout).lines().next()?.trim().to_string();
     (o.status.success() && ip.split('.').count() == 4 && ip.split('.').all(|p| p.parse::<u8>().is_ok())).then_some(ip)
 }

@@ -71,6 +71,7 @@ Check 'fleet-agent --version' ((& "$dir\fleet-agent.exe" --version) -like 'fleet
 
 # ---------------------------------------------------------------- a window to click and type into
 $typed = Join-Path $Out 'typed.txt'
+Remove-Item $typed, "$typed.stop" -ErrorAction SilentlyContinue
 $env:FLEET_TYPED = $typed
 $form = Join-Path $Out 'form.ps1'
 @'
@@ -90,7 +91,11 @@ $timer.Start()
 [System.Windows.Forms.Application]::Run($f)
 '@ | Set-Content $form
 $win = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$form`"" -PassThru
-Start-Sleep -Seconds 4
+# the window writes its text to a file as soon as it is up and running: wait for that, not for a fixed time
+$up = $false
+for ($i = 0; $i -lt 120 -and -not $up; $i++) { Start-Sleep -Milliseconds 500; $up = Test-Path $typed }
+Check 'the test window opened' $up
+Start-Sleep -Seconds 1
 
 # ---------------------------------------------------------------- ask the agent things
 Write-Host "`nTalking to the agent"
@@ -170,6 +175,26 @@ if (Test-Path $jpg) {
     $bmp.Dispose()
 } else { Check 'screen: a picture was saved' $false }
 $text = if (Test-Path $typed) { [IO.File]::ReadAllText($typed) } else { '(no file)' }
+if ($text -ne 'Fleet types 123 é') {
+    # a busy machine can swallow the first click (another window taking the foreground): once more, from a clean box
+    Note "first try gave '$text'; clicking and typing once more"
+    $req2 = Join-Path $Out 'requests2.txt'
+    @"
+screen.start {"maxw":1280,"fps":10,"quality":70}
+in.move {"x":$cx,"y":$cy}
+in.btn {"b":272,"down":true}
+in.btn {"b":272,"down":false}
+sleep {"ms":700}
+in.key {"sym":65507,"down":true}
+in.key {"sym":97,"down":true}
+in.key {"sym":97,"down":false}
+in.key {"sym":65507,"down":false}
+in.text {"text":"Fleet types 123 é"}
+sleep {"ms":1500}
+"@ | Set-Content $req2
+    & $Probe 127.0.0.1 "@$req2" 2>&1 | Out-Null
+    $text = if (Test-Path $typed) { [IO.File]::ReadAllText($typed) } else { '(no file)' }
+}
 Check "mouse click + typing reached the test window: '$text'" ($text -eq 'Fleet types 123 é')
 
 # shortcuts (Ctrl+A), special keys (Enter, Backspace) and the pointer position

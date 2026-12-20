@@ -2,6 +2,7 @@
 name = "fleet-web"
 version = "1.0.0"
 edition = "2021"
+license = "MIT"
 description = "Fleet in a browser: serves the Fleet UI and carries its commands to your computers over Fleet Agent"
 
 [dependencies]

@@ -190,6 +190,11 @@ pushed.
 Tests: `cargo test` in `fleet-proto/`, and `cargo test --lib -- --test-threads=1` in `src-tauri/` (close the Fleet
 app first; the tests use its ports).
 
+## Licence
+
+Fleet is free software under the [MIT licence](LICENSE): use it, change it and share it, as long as the copyright
+notice stays with it. It comes with no warranty.
+
 ## Credits
 
 Fleet builds on open-source software, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

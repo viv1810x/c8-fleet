@@ -1,7 +1,7 @@
 # Third-party software in Fleet
 
-Fleet's own code, its icon, its interface icons and its screenshots were made for Fleet. Fleet also builds on the
-open-source work below. Each keeps its own licence.
+Fleet's own code, its icon, its interface icons and its screenshots were made for Fleet and are under the
+[MIT licence](LICENSE). Fleet also builds on the open-source work below. Each keeps its own licence.
 
 ## Shipped in the interface (`dist/`)
 

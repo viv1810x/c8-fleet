@@ -5,8 +5,16 @@
 //!   fleet-agent uninstall-service
 //!   fleet-agent reset-key        make a new key (every paired phone must scan again)
 mod qr;
+#[cfg(not(target_os = "macos"))]
+mod screen;
+#[cfg(target_os = "macos")]
+#[path = "screen_mac.rs"]
 mod screen;
 mod server;
+#[cfg(not(target_os = "macos"))]
+mod sys;
+#[cfg(target_os = "macos")]
+#[path = "sys_mac.rs"]
 mod sys;
 
 pub mod key {
@@ -52,10 +60,42 @@ const HELP: &str = "Fleet Agent
 Away from home, reach this machine over Tailscale: install Tailscale on it and on your phone,
 then run fleet-qr again so the code carries the Tailscale address.";
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn systemctl(args: &[&str]) -> bool {
     std::process::Command::new("systemctl").arg("--user").args(args).status().map(|s| s.success()).unwrap_or(false)
 }
 
+#[cfg(target_os = "macos")]
+const LAUNCHD_LABEL: &str = "com.c8.fleet-agent";
+
+#[cfg(target_os = "macos")]
+fn launchd_target() -> String {
+    format!("gui/{}", unsafe { libc::getuid() })
+}
+
+#[cfg(target_os = "macos")]
+fn launchctl(args: &[&str]) -> bool {
+    std::process::Command::new("/bin/launchctl").args(args).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn plist_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/LaunchAgents").join(format!("{LAUNCHD_LABEL}.plist"))
+}
+
+/// Restarts the background service so it picks up new settings.
+pub fn svc_restart() {
+    #[cfg(target_os = "macos")]
+    {
+        launchctl(&["kickstart", "-k", &format!("{}/{LAUNCHD_LABEL}", launchd_target())]);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        systemctl(&["restart", "fleet-agent"]);
+    }
+}
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn unit_path() -> std::path::PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"));
     base.join("systemd/user/fleet-agent.service")
@@ -81,8 +121,39 @@ fn main() {
         Some("reset-key") => {
             key::create().expect("could not write the key");
             println!("New key created. Restart the agent and scan the QR code again on each phone.");
-            systemctl(&["restart", "fleet-agent"]);
+            svc_restart();
         }
+        #[cfg(target_os = "macos")]
+        Some("install-service") => {
+            // A LaunchAgent: runs in the logged-in user's session (it needs the screen), restarts if it stops.
+            let exe = std::env::current_exe().expect("cannot find myself");
+            let p = plist_path();
+            std::fs::create_dir_all(p.parent().unwrap()).expect("cannot create ~/Library/LaunchAgents");
+            let log = std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Logs/fleet-agent.log");
+            let plist = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>{LAUNCHD_LABEL}</string>\n<key>ProgramArguments</key><array><string>{}</string><string>run</string></array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n<key>ProcessType</key><string>Interactive</string>\n<key>StandardErrorPath</key><string>{}</string>\n</dict></plist>\n",
+                exe.display(),
+                log.display()
+            );
+            std::fs::write(&p, plist).expect("cannot write the LaunchAgent");
+            let _ = key::load_or_create();
+            let t = launchd_target();
+            launchctl(&["bootout", &format!("{t}/{LAUNCHD_LABEL}")]);
+            if launchctl(&["bootstrap", &t, &p.to_string_lossy()]) {
+                println!("Fleet Agent is running. Run fleet-qr to add this Mac to Fleet.");
+                println!("The first time you share the screen, allow fleet-agent under Screen Recording and Accessibility in System Settings.");
+            } else {
+                eprintln!("Could not start it with launchd (is someone logged in to this Mac's desktop?). Log in on the Mac, then run this again.");
+                std::process::exit(1);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Some("uninstall-service") => {
+            launchctl(&["bootout", &format!("{}/{LAUNCHD_LABEL}", launchd_target())]);
+            let _ = std::fs::remove_file(plist_path());
+            println!("Fleet Agent removed. Its key is kept in ~/.config/fleet-agent.");
+        }
+        #[cfg(not(target_os = "macos"))]
         Some("install-service") => {
             let exe = std::env::current_exe().expect("cannot find myself");
             let p = unit_path();
@@ -103,6 +174,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(not(target_os = "macos"))]
         Some("uninstall-service") => {
             systemctl(&["disable", "--now", "fleet-agent"]);
             let _ = std::fs::remove_file(unit_path());

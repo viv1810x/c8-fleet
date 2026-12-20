@@ -55,6 +55,18 @@ jobs:
           ln -s /Applications dmg/Applications
           hdiutil create -volname Fleet -srcfolder dmg -ov -format UDZO "../out/fleet-${{ steps.v.outputs.v }}-macos.dmg"
 
+      - name: Build Fleet Agent for Mac
+        if: runner.os == 'macOS'
+        run: |
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --manifest-path fleet-agent/Cargo.toml --target $t
+          done
+          mkdir -p fleet-agent-macos
+          lipo -create -output fleet-agent-macos/fleet-agent fleet-agent/target/aarch64-apple-darwin/release/fleet-agent fleet-agent/target/x86_64-apple-darwin/release/fleet-agent
+          codesign --force --sign - fleet-agent-macos/fleet-agent
+          ./fleet-agent-macos/fleet-agent --version
+          tar -czf out/fleet-agent-macos.tar.gz fleet-agent-macos
+
       - name: Build for Windows
         if: runner.os == 'Windows'
         working-directory: src-tauri

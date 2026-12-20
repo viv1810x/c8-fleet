@@ -14,6 +14,8 @@ getrandom = "0.2"
 libc = "0.2"
 qrcode = { version = "0.14", default-features = false }
 fleet-proto = { path = "../fleet-proto" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
 

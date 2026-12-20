@@ -16,7 +16,7 @@ play, pause and skip its music, change its volume and make it ring.
 | Piece | Where it runs | What it does |
 | --- | --- | --- |
 | **Fleet** (the app) | Your phone (Android) and your computer (Linux, Mac, Windows) | Lists your machines and controls them |
-| **Fleet Agent** | Every Linux machine you want to control | Gives the app the screen, power, sound, files and more |
+| **Fleet Agent** | Every machine you want to control (Linux or Mac) | Gives the app the screen, power, sound, files and more |
 | **Fleet Web** (optional) | One always-on machine | Serves the app to any browser, behind a password |
 
 ## What you can do with a machine
@@ -31,7 +31,7 @@ play, pause and skip its music, change its volume and make it ring.
 | System | Processor, memory, disk, temperature, battery, uptime; list and close programs |
 | Files | Browse, make folders, delete, download |
 
-The screen needs a Wayland desktop with PipeWire and GStreamer (`gst-launch-1.0` with the `pipewiresrc` and `jpegenc`
+On Linux the screen needs a Wayland desktop with PipeWire and GStreamer (`gst-launch-1.0` with the `pipewiresrc` and `jpegenc`
 plugins). The desktop asks once whether to allow screen sharing and remembers the answer. Everything else works on any
 Linux with systemd, including servers with no desktop.
 
@@ -68,9 +68,19 @@ Download from the [latest release](https://github.com/viv1810x/c8-fleet/releases
   PC" because the installer is not signed: choose More info, then Run anyway. Allow Fleet through the firewall on
   private networks when asked, so your phone can pair with it.
 
-On a Mac or Windows PC the app controls your other machines and pairs with your phone. Fleet Agent, the part that
-lets a machine *be* controlled, is for Linux only for now; a Mac or Windows PC can still be added by hand for the
-terminal (SSH) and Wake-on-LAN.
+The app controls your other machines and pairs with your phone.
+
+**Controlling a Mac**: Fleet Agent also runs on macOS. In Terminal on the Mac:
+
+```
+curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash
+```
+
+Then run `~/.local/bin/fleet-qr` and scan the code. The first time you open the Mac's screen, allow `fleet-agent`
+under Screen Recording and Accessibility in System Settings. On a Mac the agent gives you the screen, mouse and
+keyboard, stats, programs, files, volume, keep-awake and power; brightness and media keys are not there yet.
+
+There is no Fleet Agent for Windows yet: a Windows PC can be added by hand for the terminal (SSH) and Wake-on-LAN.
 
 ### Android
 

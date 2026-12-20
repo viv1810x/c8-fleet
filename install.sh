@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fleet installer for Linux (x86_64).
+# Fleet installer for Linux (x86_64) and, for Fleet Agent, Mac.
 #
 #   Personal computer (the app + Fleet Agent):
 #     curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash
@@ -7,6 +7,9 @@
 #     curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --server
 #   Fleet in a browser, hosted on this machine (Fleet Web + Fleet Agent):
 #     curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --web
+#
+#   Mac (Fleet Agent, so the Mac can be controlled; the app itself is the .dmg on the releases page):
+#     curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash
 #
 # Options: --server  install only Fleet Agent     --web  also install Fleet Web as a service
 #          --version vX.Y.Z  pick a release       --uninstall  remove everything this script installed
@@ -23,7 +26,7 @@ while [ $# -gt 0 ]; do
     --web) MODE=web ;;
     --version) VERSION="${2:?--version needs a value}"; shift ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,13p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" 2>/dev/null || true; exit 0 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -38,6 +41,7 @@ UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 user_systemd() { [ "$(id -u)" != 0 ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
 
 if [ "$UNINSTALL" = 1 ]; then
+  if [ "$(uname -s)" = Darwin ]; then "$BIN/fleet-agent" uninstall-service 2>/dev/null || true; fi
   if user_systemd; then
     "$BIN/fleet-agent" uninstall-service 2>/dev/null || true
     systemctl --user disable --now fleet-web 2>/dev/null || true
@@ -52,11 +56,8 @@ if [ "$UNINSTALL" = 1 ]; then
   exit 0
 fi
 
-[ "$(uname -s)" = Linux ] || die "This installer is for Linux."
-case "$(uname -m)" in x86_64|amd64) ;; *) die "Only x86_64 builds are published (this is $(uname -m)). You can build Fleet from source instead." ;; esac
-
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-WANT="$ASSET"; [ "$MODE" = web ] && WANT="$ASSET $WEB_ASSET"
+if [ -n "$VERSION" ]; then BASE="https://github.com/$REPO/releases/download/$VERSION"; else BASE="https://github.com/$REPO/releases/latest/download"; fi
 
 fetch() { # fetch <url> <file>
   if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 2 "$1" -o "$2"
@@ -64,13 +65,39 @@ fetch() { # fetch <url> <file>
   else die "Install curl or wget first."; fi
 }
 
+# ---- Mac: Fleet Agent only (one program for Apple and Intel chips) ----
+if [ "$(uname -s)" = Darwin ]; then
+  [ "$MODE" = web ] && die "Fleet Web is for Linux servers. On a Mac this script installs Fleet Agent; the Fleet app is the .dmg on the releases page."
+  M=fleet-agent-macos.tar.gz
+  if [ -n "${FLEET_LOCAL_DIR:-}" ]; then cp "$FLEET_LOCAL_DIR/$M" "$FLEET_LOCAL_DIR/$M.sha256" "$TMP/"
+  else
+    say "Downloading Fleet Agent ${VERSION:-(latest)}…"
+    for f in "$M" "$M.sha256"; do fetch "$BASE/$f" "$TMP/$f" || die "Could not download $f from $BASE"; done
+  fi
+  ( cd "$TMP" && shasum -a 256 -c "$M.sha256" >/dev/null 2>&1 ) || die "The checksum of $M does not match. Nothing was installed."
+  tar -xzf "$TMP/$M" -C "$TMP"
+  mkdir -p "$BIN"
+  install -m 755 "$TMP/fleet-agent-macos/fleet-agent" "$BIN/fleet-agent"
+  ln -sf fleet-agent "$BIN/fleet-qr"
+  say "Installed Fleet Agent $("$BIN/fleet-agent" --version 2>/dev/null | awk '{print $2}')."
+  "$BIN/fleet-agent" install-service || echo "  Start it yourself with:  $BIN/fleet-agent run"
+  case ":$PATH:" in *":$BIN:"*) ;; *) echo "  Add $BIN to your PATH:  echo 'export PATH=\"$BIN:\$PATH\"' >> ~/.zshrc" ;; esac
+  echo "  Add this Mac to Fleet:  $BIN/fleet-qr   (scan the code with Fleet on your phone; add --link for a link to paste)"
+  echo "  The first time you open its screen, allow fleet-agent under Screen Recording and Accessibility in System Settings."
+  exit 0
+fi
+
+[ "$(uname -s)" = Linux ] || die "This installer is for Linux and Mac. On Windows, download the Fleet app from the releases page."
+case "$(uname -m)" in x86_64|amd64) ;; *) die "Only x86_64 builds are published (this is $(uname -m)). You can build Fleet from source instead." ;; esac
+
+WANT="$ASSET"; [ "$MODE" = web ] && WANT="$ASSET $WEB_ASSET"
+
 WAS=""; [ -x "$BIN/fleet-agent" ] && WAS="$("$BIN/fleet-agent" --version 2>/dev/null | awk '{print $2}')"
 if [ -n "${FLEET_LOCAL_DIR:-}" ]; then
   say "Using the local files in $FLEET_LOCAL_DIR"
   for f in $WANT SHA256SUMS; do cp "$FLEET_LOCAL_DIR/$f" "$TMP/"; done
 else
   say "Downloading Fleet ${VERSION:-(latest)}…"
-  if [ -n "$VERSION" ]; then BASE="https://github.com/$REPO/releases/download/$VERSION"; else BASE="https://github.com/$REPO/releases/latest/download"; fi
   for f in $WANT SHA256SUMS; do fetch "$BASE/$f" "$TMP/$f" || die "Could not download $f from $BASE"; done
 fi
 

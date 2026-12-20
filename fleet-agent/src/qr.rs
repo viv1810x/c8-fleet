@@ -97,18 +97,29 @@ pub fn run(args: Vec<String>) {
     let route = out("ip", &["-4", "route", "get", "1.1.1.1"]).unwrap_or_default();
     let tok: Vec<&str> = route.split_whitespace().collect();
     let after = |w: &str| tok.iter().position(|t| *t == w).and_then(|i| tok.get(i + 1)).map(|s| s.to_string());
+    let mac_os = cfg!(target_os = "macos");
+    // a Mac has no `ip`: ask the system which address and which network port it uses to reach the network
+    let mac_dev = if mac_os { out("route", &["-n", "get", "default"]).and_then(|s| s.lines().find_map(|l| l.trim().strip_prefix("interface:").map(|v| v.trim().to_string()))) } else { None };
     let host = host
         .or_else(|| after("src"))
-        .or_else(|| out("hostname", &["-I"]).and_then(|s| s.split_whitespace().next().map(String::from)))
+        .or_else(|| if mac_os { None } else { out("hostname", &["-I"]).and_then(|s| s.split_whitespace().next().map(String::from)) })
+        .or_else(|| {
+            let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?; // no packet is sent
+            s.connect("192.0.2.1:9").ok()?;
+            Some(s.local_addr().ok()?.ip().to_string()).filter(|ip| !ip.starts_with("127.") && ip != "0.0.0.0")
+        })
         .unwrap_or_else(|| { eprintln!("Could not work out this machine's address. Use --host."); std::process::exit(1) });
     let name: String = name.unwrap_or_else(crate::sys::hostname);
     let user = user.or_else(|| env::var("USER").ok()).unwrap_or_default();
     let port = port.unwrap_or_else(sshd_port);
-    let group: String = group.unwrap_or_else(|| if has_desktop() { "pc".into() } else { "server".into() });
-    let mac = mac.or_else(|| fs::read_to_string(format!("/sys/class/net/{}/address", after("dev")?)).ok().map(|s| s.trim().to_string()));
+    let group: String = group.unwrap_or_else(|| if mac_os || has_desktop() { "pc".into() } else { "server".into() });
+    let mac = mac.or_else(|| fs::read_to_string(format!("/sys/class/net/{}/address", after("dev")?)).ok().map(|s| s.trim().to_string())).or_else(|| {
+        let text = out("ifconfig", &[mac_dev.as_deref()?])?;
+        text.lines().find_map(|l| l.trim().strip_prefix("ether ").map(|v| v.trim().to_string()))
+    });
     let ssh = listening(port);
 
-    let mut link = format!("fleet://add?n={}&h={}&k={}&g={}&p={}&s={}", pct(&name), pct(&host), pct(&kind.unwrap_or_else(|| "Linux".into())), pct(&group), port, if ssh { 1 } else { 0 });
+    let mut link = format!("fleet://add?n={}&h={}&k={}&g={}&p={}&s={}", pct(&name), pct(&host), pct(&kind.unwrap_or_else(|| if mac_os { "Mac".into() } else { "Linux".into() })), pct(&group), port, if ssh { 1 } else { 0 });
     if !user.is_empty() { link += &format!("&u={}", pct(&user)); }
     if let Some(m) = &mac { link += &format!("&m={}", pct(m)); }
     if agent {

@@ -49,13 +49,16 @@ into a key, and a wrong code simply cannot be decrypted.
 
 ## What Fleet Agent can do on a machine
 
-Fleet Agent runs on a machine you installed it on. Anyone who holds that machine's pairing key (it is in the QR code
+Fleet Agent runs on a machine (Linux or Mac) you installed it on. Anyone who holds that machine's pairing key (it is in the QR code
 and in `fleet-qr --link`) can, as your user on that machine: see and control the screen (the desktop asks you once to
 allow this), read, download, create and delete your files, list and stop your programs, change volume and
 brightness, and lock, sleep, restart or shut it down. **Treat the QR code and the link like a password.** Run
 `fleet-agent reset-key` to cut off every app that had the old key. The agent stores only its key and the desktop's
-"allow screen sharing" answer in `~/.config/fleet-agent`. It keeps no log of what you do and sends nothing anywhere
-except to the app that is connected to it.
+"allow screen sharing" answer in `~/.config/fleet-agent`. On a Mac, macOS itself asks you to allow Screen Recording
+and Accessibility for it. The agent notes when it starts, errors, and when an app connects or disconnects (with that
+app's network address) in the machine's own log: the systemd journal on Linux, `~/Library/Logs/fleet-agent.log` on a
+Mac. It records nothing about what you do while connected, and sends nothing anywhere except to the app that is
+connected to it.
 
 ## Fleet Web (optional, self-hosted)
 

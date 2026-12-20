@@ -87,7 +87,7 @@ if [ "$(uname -s)" = Darwin ]; then
   exit 0
 fi
 
-[ "$(uname -s)" = Linux ] || die "This installer is for Linux and Mac. On Windows, download the Fleet app from the releases page."
+[ "$(uname -s)" = Linux ] || die "This installer is for Linux and Mac. On Windows, download the Fleet app from the releases page; for Fleet Agent on Windows use install.ps1 (see the README)."
 case "$(uname -m)" in x86_64|amd64) ;; *) die "Only x86_64 builds are published (this is $(uname -m)). You can build Fleet from source instead." ;; esac
 
 WANT="$ASSET"; [ "$MODE" = web ] && WANT="$ASSET $WEB_ASSET"

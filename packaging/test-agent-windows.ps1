@@ -28,8 +28,10 @@ function Answer($lines, [string]$method, [int]$nth = 0) {
         try { $v = $text.Substring(3) | ConvertFrom-Json } catch { }
         return @{ ok = $true; value = $v; text = $text }
     }
-    return @{ ok = $false; error = $text }
+    return @{ ok = $false; error = ($text -replace '^ERR ', '') }
 }
+# what to show of a long answer
+function Short([string]$s) { if ($s.Length -gt 300) { $s.Substring(0, 300) + '...' } else { $s } }
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -93,6 +95,7 @@ Start-Sleep -Seconds 4
 # ---------------------------------------------------------------- ask the agent things
 Write-Host "`nTalking to the agent"
 $env:FLEET_SAVE_FRAME = Join-Path $Out 'screen.jpg'
+$env:FLEET_FULL = '1'   # whole answers, so they can be read as JSON
 # the middle of the text box, as a fraction of the screen (what the app sends)
 $cx = [math]::Round(350 / ($screen.Width - 1), 5); $cy = [math]::Round(280 / ($screen.Height - 1), 5)
 $req = Join-Path $Out 'requests.txt'
@@ -127,7 +130,7 @@ in.text {"text":"Fleet types 123 é"}
 sleep {"ms":1500}
 "@ | Set-Content $req
 $a = @(& $Probe 127.0.0.1 "@$req" 2>&1 | ForEach-Object { "$_" })
-$a | Where-Object { $_ -notlike 'frame *' } | ForEach-Object { Write-Host "    $_" }
+$a | Where-Object { $_ -notlike 'frame *' } | ForEach-Object { Write-Host "    $(Short $_)" }
 $frames = @($a | Where-Object { $_ -like 'frame *' })
 Write-Host "    ($($frames.Count) pictures received; first: $($frames | Select-Object -First 1))"
 
@@ -139,7 +142,7 @@ $r = Answer $a 'procs';  $mine = @($r.value | Where-Object { $_.mine })
 Check "processes: $(@($r.value).Count) listed, $($mine.Count) mine (e.g. $(($mine | Select-Object -First 3 | ForEach-Object { $_.name }) -join ', ')), others owned by: $((@($r.value | Where-Object { -not $_.mine } | ForEach-Object { $_.user } | Sort-Object -Unique)) -join ', ')" ($r.ok -and @($r.value).Count -ge 5 -and $mine.Count -ge 1 -and ($mine[0].user -eq $env:USERNAME))
 Check 'keep awake turns on' ((Answer $a 'awake.get').value.on -eq $true)
 Check 'keep awake turns off' ((Answer $a 'awake.set' 1).value.on -eq $false)
-$r = Answer $a 'audio.get'; if ($r.ok) { Note "sound: $($r.text)" } else { Note "sound: $($r.error) (a build machine has no speakers)" }
+$r = Answer $a 'audio.get'; if ($r.ok) { Note "sound: $($r.text)" } else { Note "sound: '$($r.error)' (a build machine has no speakers)" }
 Check 'sound answers either with a volume or a clear message' ($r.ok -or ($r.error -like 'No sound*'))
 $r = Answer $a 'media.get'; Check "media: $($r.text)" $r.ok
 $r = Answer $a 'brightness.get'; Check "brightness: $(if ($r.ok) { $r.text } else { $r.error })" ($r.ok -or ($r.error -like '*no adjustable*'))
@@ -152,7 +155,7 @@ $r = Answer $a 'fs.list' 2
 Check "files: opening a drive from that list: $($r.value.path), parent $($r.value.parent)" ($r.ok -and ($r.value.path -eq "$env:SystemDrive/") -and ($r.value.parent -eq '/') -and (@($r.value.items | ForEach-Object { $_.n }) -contains 'Windows'))
 $r = Answer $a 'fs.mkdir' 1; Check "files: refuses a path that names no drive: $($r.error)" (-not $r.ok)
 Check 'files: delete' ((Answer $a 'fs.rm').ok -and -not (Test-Path "$env:USERPROFILE\fleet-test"))
-$r = Answer $a 'tcp.open'; Check "terminal with nothing listening explains itself: $($r.error)" ((-not $r.ok) -and ($r.error -like '*OpenSSH*'))
+$r = Answer $a 'tcp.open'; Check "terminal with nothing listening explains itself: '$($r.error)'" ((-not $r.ok) -and ($r.error -like '*OpenSSH*'))
 $r = Answer $a 'screen.start'
 Check "screen: $($r.text)" ($r.ok -and ($r.value.w -eq $screen.Width) -and ($r.value.h -eq $screen.Height))
 Check 'screen: pictures arrive' ($frames.Count -ge 1)

@@ -49,12 +49,16 @@ depend on). The exact versions are in each `Cargo.lock`; run `cargo tree` in a c
 | tiny_http, ureq | Phone-to-computer pairing | MIT or Apache-2.0 |
 | qrcode | QR codes | MIT or Apache-2.0 |
 | zbus, ashpd | Talking to the Linux desktop (screen sharing, power, media) | MIT |
+| windows (Microsoft's Rust bindings) | Talking to Windows in Fleet Agent for Windows | MIT or Apache-2.0 |
+| jpeg-encoder | Packing screen pictures in Fleet Agent for Windows | MIT or Apache-2.0, and the IJG licence |
 | uuid, base64, libc, getrandom | Utilities | MIT or Apache-2.0 |
 | AndroidX libraries, Kotlin standard library | The Android app | Apache-2.0 |
 | Google ML Kit barcode scanning (through Google Play services) | Reading QR codes on Android | Google's ML Kit terms |
 
 At run time Fleet Agent uses programs already on the machine: GStreamer and PipeWire (screen picture), systemd,
 and the desktop's portals. They are not shipped with Fleet.
+
+Fleet Agent for Windows is based in part on the work of the Independent JPEG Group (through jpeg-encoder).
 
 Fleet is not affiliated with or endorsed by Tailscale, Google, GitHub or any of the projects above. Their names are
 used only to say what Fleet works with.

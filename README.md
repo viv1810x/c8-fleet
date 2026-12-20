@@ -18,7 +18,7 @@ play, pause and skip its music, change its volume and make it ring.
 | Piece | Where it runs | What it does |
 | --- | --- | --- |
 | **Fleet** (the app) | Your phone (Android) and your computer (Linux, Mac, Windows) | Lists your machines and controls them |
-| **Fleet Agent** | Every machine you want to control (Linux or Mac) | Gives the app the screen, power, sound, files and more |
+| **Fleet Agent** | Every machine you want to control (Linux, Mac or Windows) | Gives the app the screen, power, sound, files and more |
 | **Fleet Web** (optional) | One always-on machine | Serves the app to any browser, behind a password |
 
 ## What you can do with a machine
@@ -82,7 +82,25 @@ Then run `~/.local/bin/fleet-qr` and scan the code. The first time you open the 
 under Screen Recording and Accessibility in System Settings. On a Mac the agent gives you the screen, mouse and
 keyboard, stats, programs, files, volume, keep-awake and power; brightness and media keys are not there yet.
 
-There is no Fleet Agent for Windows yet: a Windows PC can be added by hand for the terminal (SSH) and Wake-on-LAN.
+**Controlling a Windows PC**: Fleet Agent also runs on Windows 10 and 11 (64-bit). In PowerShell on the PC (as
+yourself, not as administrator):
+
+```
+irm https://github.com/viv1810x/c8-fleet/releases/latest/download/install.ps1 | iex
+```
+
+Windows asks once for permission to let the agent through the firewall. Then run `fleet-qr` and scan the code. The
+agent starts by itself when you sign in. It gives you the screen, mouse and keyboard, stats, programs, files (all
+drives), volume, what is playing, laptop brightness, keep-awake and power. Good to know:
+
+- It works while you are signed in. Windows keeps the sign-in screen, the lock screen and "Do you want to allow this
+  app" prompts away from ordinary programs, so Fleet cannot see or click those; if you lock the PC from Fleet, you
+  unlock it at the PC.
+- Programs you started "as administrator" ignore Fleet's mouse and keyboard, for the same reason.
+- The terminal tab needs Windows' own OpenSSH Server (Settings, System, Optional features).
+- The programs are not signed with a paid certificate, so antivirus software may ask about them.
+
+To remove it: `fleet-agent uninstall-service`, then delete `%LOCALAPPDATA%\Programs\Fleet Agent`.
 
 ### Android
 
@@ -186,8 +204,9 @@ cargo tauri build --bundles dmg    /    cargo tauri build --bundles nsis        
 packaging/make-release.sh                                                               # tarballs + checksums
 ```
 
-The Mac and Windows downloads of a release are built by `.github/workflows/desktop.yml` when a version tag is
-pushed.
+The Mac and Windows downloads of a release (the apps and both agents) are built by `.github/workflows/desktop.yml`
+when a version tag is pushed. That build also installs the Windows agent on the build machine and tries it out
+(`packaging/test-agent-windows.ps1`): stats, files, a real screen picture, clicks and typing.
 
 Tests: `cargo test` in `fleet-proto/`, and `cargo test --lib -- --test-threads=1` in `src-tauri/` (close the Fleet
 app first; the tests use its ports).

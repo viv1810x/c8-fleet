@@ -3,6 +3,7 @@
 // Each answer is printed as `method: ok <json>` or `method: ERR <message>`.
 // FLEET_KEY=... gives the pairing key (default: this machine's own agent key).
 // FLEET_SAVE_FRAME=file.jpg keeps the newest screen picture received.
+// FLEET_FULL=1 prints long answers whole (they are cut at 1500 characters otherwise).
 use fleet_proto::{connect, key_from_string, Msg, PORT};
 use std::time::Duration;
 
@@ -59,7 +60,7 @@ async fn main() {
                         Ok(v) => format!("ok {v}"),
                         Err(e) => format!("ERR {e}"),
                     };
-                    let cut = s.char_indices().nth(1500).map(|(i, _)| i).unwrap_or(s.len());
+                    let cut = if std::env::var_os("FLEET_FULL").is_some() { s.len() } else { s.char_indices().nth(1500).map(|(i, _)| i).unwrap_or(s.len()) };
                     println!("{method}: {}{}", &s[..cut], if cut < s.len() { "…" } else { "" });
                     break;
                 }

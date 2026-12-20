@@ -10,6 +10,9 @@
 #   & ([scriptblock]::Create((irm https://github.com/viv1810x/c8-fleet/releases/latest/download/install.ps1))) -Uninstall
 param([switch]$Uninstall)
 
+# Everything runs inside its own block, so the settings below do not stay behind in your PowerShell window.
+& {
+param([bool]$Uninstall)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # the progress bar makes downloads many times slower
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -70,3 +73,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Fleet Agent was installed but could not be sta
 Write-Host ''
 Write-Host 'To add this PC to Fleet, run:  fleet-qr'
 Write-Host 'and scan the code with the Fleet app on your phone (Add, then Scan a QR code).'
+} $Uninstall.IsPresent

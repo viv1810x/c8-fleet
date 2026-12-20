@@ -89,8 +89,33 @@ fn rand_code() -> String {
 fn rand_token() -> String {
     uuid::Uuid::new_v4().simple().to_string() + &uuid::Uuid::new_v4().simple().to_string()
 }
+/// A command that never opens a console window (Windows would flash one for every helper program otherwise).
+fn quiet(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    c
+}
+
+/// This computer's name: Linux keeps it in a file, Windows in COMPUTERNAME, a Mac answers `hostname`.
 fn host_name() -> String {
-    std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).or_else(|| std::env::var("HOSTNAME").ok()).unwrap_or_else(|| "Computer".into())
+    let clean = |s: String| Some(s.trim().trim_end_matches(".local").to_string()).filter(|s| !s.is_empty());
+    std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .and_then(clean)
+        .or_else(|| std::env::var("COMPUTERNAME").ok().and_then(clean))
+        .or_else(|| std::env::var("HOSTNAME").ok().and_then(clean))
+        .or_else(|| {
+            if cfg!(windows) {
+                return None;
+            }
+            quiet("hostname").output().ok().filter(|o| o.status.success()).and_then(|o| clean(String::from_utf8_lossy(&o.stdout).into_owned()))
+        })
+        .unwrap_or_else(|| "Computer".into())
 }
 
 impl Shared {
@@ -254,17 +279,41 @@ pub fn show_notification(d: &Value) {
     let title = clip(d["title"].as_str().unwrap_or(""), 80);
     let text = clip(d["text"].as_str().unwrap_or(""), 400);
     let head = if title.is_empty() { app } else { format!("{app}: {title}") };
-    let _ = Command::new("notify-send").args(["-a", "Fleet", "-i", "phone", "--", &head, &text]).spawn().map(|mut c| {
+    // The words are handed over as arguments or environment values, never pasted into a script, so a notification
+    // cannot smuggle in commands.
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = quiet("osascript");
+        c.args(["-e", "on run argv", "-e", "display notification (item -1 of argv) with title (item -2 of argv)", "-e", "end run", "--", &head, &text]);
+        c
+    } else if cfg!(windows) {
+        let mut c = quiet("powershell");
+        c.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", WINDOWS_TOAST]).env("FLEET_NOTE_TITLE", &head).env("FLEET_NOTE_TEXT", &text);
+        c
+    } else {
+        let mut c = quiet("notify-send");
+        c.args(["-a", "Fleet", "-i", "phone", "--", &head, &text]);
+        c
+    };
+    let _ = cmd.spawn().map(|mut c| {
         std::thread::spawn(move || {
             let _ = c.wait(); // collect it, so no finished process is left hanging around
         })
     });
 }
 
+/// Shows a toast on Windows through the notification service every Windows 10 and 11 has.
+const WINDOWS_TOAST: &str = "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; \
+$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
+$n = $t.GetElementsByTagName('text'); \
+$n.Item(0).AppendChild($t.CreateTextNode($env:FLEET_NOTE_TITLE)) > $null; \
+$n.Item(1).AppendChild($t.CreateTextNode($env:FLEET_NOTE_TEXT)) > $null; \
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($t))";
+
 pub fn local_ips() -> Vec<String> {
-    let out = Command::new("ip").args(["-4", "-o", "addr", "show"]).output();
     let mut v = vec![];
-    if let Ok(o) = out {
+    // Linux lists every address (home network and Tailscale); elsewhere the address used to reach the network is enough
+    let out = if cfg!(target_os = "linux") { quiet("ip").args(["-4", "-o", "addr", "show"]).output().ok() } else { None };
+    if let Some(o) = out {
         for line in String::from_utf8_lossy(&o.stdout).lines() {
             if let Some(a) = line.split_whitespace().skip_while(|w| *w != "inet").nth(1) {
                 let ip = a.split('/').next().unwrap_or("");
@@ -272,6 +321,12 @@ pub fn local_ips() -> Vec<String> {
                     v.push(ip.to_string());
                 }
             }
+        }
+    }
+    if v.is_empty() {
+        let ip = my_ip(); // no packet is sent: this only asks the system which address it would use
+        if !ip.is_empty() && !ip.starts_with("127.") && ip != "0.0.0.0" {
+            v.push(ip);
         }
     }
     v
@@ -294,7 +349,7 @@ fn agent_candidates() -> Vec<String> {
 /// The same link `fleet-qr` shows (address, SSH details, agent key, Tailscale address), from the installed Fleet Agent.
 fn this_link() -> Option<String> {
     for c in agent_candidates() {
-        if let Ok(o) = Command::new(&c).args(["qr", "--link"]).output() {
+        if let Ok(o) = quiet(&c).args(["qr", "--link"]).output() {
             let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
             if o.status.success() && s.starts_with("fleet://add") {
                 return Some(s);

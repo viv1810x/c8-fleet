@@ -3,7 +3,7 @@
 One app for all your computers and servers. See what is online, **see and control the screen**, open a terminal,
 wake a sleeping PC, and reach power, sound, files and running programs, from your phone, your computer or a browser.
 
-- **Android** app and **Linux** app, with the same design on both.
+- Apps for **Android**, **Linux**, **Mac** and **Windows**, with the same design on all of them.
 - **Fleet Web**: the same app in a browser (iPhone, tablet, any computer), hosted on your own machine.
 - **No account, no cloud, no tracking.** Fleet talks straight to your machines, encrypted end to end.
   See [PRIVACY.md](PRIVACY.md) for exactly what data Fleet handles.
@@ -15,8 +15,8 @@ play, pause and skip its music, change its volume and make it ring.
 
 | Piece | Where it runs | What it does |
 | --- | --- | --- |
-| **Fleet** (the app) | Your phone (Android) and your computer (Linux) | Lists your machines and controls them |
-| **Fleet Agent** | Every machine you want to control | Gives the app the screen, power, sound, files and more |
+| **Fleet** (the app) | Your phone (Android) and your computer (Linux, Mac, Windows) | Lists your machines and controls them |
+| **Fleet Agent** | Every Linux machine you want to control | Gives the app the screen, power, sound, files and more |
 | **Fleet Web** (optional) | One always-on machine | Serves the app to any browser, behind a password |
 
 ## What you can do with a machine
@@ -55,6 +55,22 @@ curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install
 The installer starts Fleet Agent as a user service that runs at login (and, with lingering enabled, at boot).
 Without systemd, run `fleet-agent run` yourself. Nothing needs root. Downloads are checked against `SHA256SUMS`.
 Remove everything with `install.sh --uninstall`.
+
+### Mac and Windows (the app)
+
+Download from the [latest release](https://github.com/viv1810x/c8-fleet/releases/latest):
+
+- **Mac**: `fleet-<version>-macos.dmg` (Apple and Intel chips). Open it and drag Fleet to Applications. The app is
+  not signed with an Apple developer account, so the first time right-click it and choose Open; if macOS still
+  refuses, allow it under System Settings, Privacy & Security, or run
+  `xattr -dr com.apple.quarantine /Applications/Fleet.app`.
+- **Windows** (10 or 11, 64-bit): `fleet-<version>-windows-x64-setup.exe`. Windows may show "Windows protected your
+  PC" because the installer is not signed: choose More info, then Run anyway. Allow Fleet through the firewall on
+  private networks when asked, so your phone can pair with it.
+
+On a Mac or Windows PC the app controls your other machines and pairs with your phone. Fleet Agent, the part that
+lets a machine *be* controlled, is for Linux only for now; a Mac or Windows PC can still be added by hand for the
+terminal (SSH) and Wake-on-LAN.
 
 ### Android
 
@@ -154,8 +170,12 @@ cargo tauri build --no-bundle                                                   
 cargo build --release --manifest-path fleet-agent/Cargo.toml --target x86_64-unknown-linux-musl
 CC_x86_64_unknown_linux_musl=gcc cargo build --release --manifest-path fleet-web/Cargo.toml --target x86_64-unknown-linux-musl
 cargo tauri android build --apk --target aarch64                                        # Android (sign it afterwards)
+cargo tauri build --bundles dmg    /    cargo tauri build --bundles nsis                   # on a Mac / on Windows
 packaging/make-release.sh                                                               # tarballs + checksums
 ```
+
+The Mac and Windows downloads of a release are built by `.github/workflows/desktop.yml` when a version tag is
+pushed.
 
 Tests: `cargo test` in `fleet-proto/`, and `cargo test --lib -- --test-threads=1` in `src-tauri/` (close the Fleet
 app first; the tests use its ports).

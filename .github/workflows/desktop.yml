@@ -1,0 +1,87 @@
+# Builds the Fleet app for Mac and Windows and attaches both to the release of a version tag.
+# (The Linux and Android downloads are built with packaging/make-release.sh.)
+name: Mac and Windows apps
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["ci/**"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: macos
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    env:
+      # Windows: use the crate's prebuilt assembly when NASM is not installed
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        shell: bash
+        run: echo "v=$(grep -m1 '"version"' src-tauri/tauri.conf.json | sed -E 's/.*"([0-9][0-9.]*)".*/\1/')" >> "$GITHUB_OUTPUT"
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          if [ "$RUNNER_OS" = macOS ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
+
+      - name: Build for Mac (one app for Apple and Intel chips)
+        if: runner.os == 'macOS'
+        working-directory: src-tauri
+        run: |
+          npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app
+          APP=target/universal-apple-darwin/release/bundle/macos/Fleet.app
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          lipo -archs "$APP/Contents/MacOS/"*
+          mkdir -p ../out dmg
+          cp -R "$APP" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Fleet -srcfolder dmg -ov -format UDZO "../out/fleet-${{ steps.v.outputs.v }}-macos.dmg"
+
+      - name: Build for Windows
+        if: runner.os == 'Windows'
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          npx --yes @tauri-apps/cli@2 build --bundles nsis
+          mkdir -p ../out
+          cp target/release/bundle/nsis/*-setup.exe "../out/fleet-${{ steps.v.outputs.v }}-windows-x64-setup.exe"
+
+      - name: Checksums
+        shell: bash
+        working-directory: out
+        run: |
+          for f in *; do
+            if command -v sha256sum >/dev/null; then sha256sum "$f" > "$f.sha256"; else shasum -a 256 "$f" > "$f.sha256"; fi
+            cat "$f.sha256"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fleet-${{ matrix.name }}
+          path: out/*
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          # the release is created right after the tag; wait for it if this build finished first
+          for i in $(seq 1 60); do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 10; done
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber

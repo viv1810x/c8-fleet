@@ -4,7 +4,7 @@ Short version: **Fleet has no servers, no accounts, no ads and no analytics. The
 from you, ever.** Everything Fleet handles stays on your own devices or travels directly between them, encrypted.
 
 This page names every piece of data Fleet touches, where it is kept and where it goes. It covers the phone app
-(Android), the computer app (Linux), Fleet Agent (the service on each machine) and Fleet Web (the optional
+(Android), the computer app (Linux, Mac, Windows), Fleet Agent (the service on each machine) and Fleet Web (the optional
 browser version you host yourself).
 
 Last updated: 19 December 2026, for Fleet 1.0.
@@ -22,7 +22,9 @@ All of this is stored only on the device where you entered it, in the app's priv
 | Phone and computer pairing: the other device's name, its addresses and the secret the two share | To keep the phone and the computer connected | `desktop.json` on the phone, `phones.json` on the computer |
 | Your look: theme, accent, machine colours, whether you saw the introduction | Preferences | the app's local storage |
 
-Uninstalling the app (or clearing its data) deletes all of it. On Linux the folder is `~/.local/share/com.c8.fleet`.
+Uninstalling the app on Android (or clearing its data) deletes all of it. On a computer, delete the folder:
+`~/.local/share/com.c8.fleet` on Linux, `~/Library/Application Support/com.c8.fleet` on a Mac,
+`%APPDATA%\com.c8.fleet` on Windows.
 
 ## What travels, and to whom
 
@@ -66,7 +68,7 @@ HTTPS or Tailscale so your password is not sent in the clear.
 
 | Permission | Used for |
 | --- | --- |
-| Internet, local network (Nearby devices on Android 16 and later) | Reaching your own machines |
+| Internet, network state, local network (Nearby devices on Android 16 and later) | Reaching your own machines |
 | Camera | Scanning a machine's QR code. The picture is processed on the phone and is not saved or sent |
 | Notification access (you grant this by hand in Settings; optional) | Showing your phone's notifications on your paired computer, and reading what is playing |
 | Foreground service, post notifications | Keeping the link to your computer open in the background, with a visible notification you can turn off |

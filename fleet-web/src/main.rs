@@ -1,5 +1,5 @@
 //! Fleet in a browser. Serves the same screens as the app and answers the app's commands over one WebSocket,
-//! talking to your computers through Fleet Agent (home network, Tailscale, tunnel or relay) just like the app does.
+//! talking to your computers through Fleet Agent (home network or Tailscale) just like the app does.
 //! Everything is behind a password. Run it on an always-on machine and open it from a phone or any computer.
 use axum::{
     body::Body,
@@ -14,7 +14,7 @@ use axum::{
 };
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use blake2::{Blake2s256, Digest};
-use fleet_proto::{connect, connect_relay, connect_ws, key_from_string, Msg, Sender, PORT};
+use fleet_proto::{connect, key_from_string, Msg, Sender, PORT};
 use futures_util::{SinkExt, StreamExt};
 use russh::client::{self, Handler};
 use russh::keys::{self, ssh_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
@@ -57,10 +57,7 @@ struct Device {
     status_port: u16,
     agent_port: u16,
     agent_key: String,
-    agent_host: String,
-    agent_relay: String,
     ts_host: String,
-    remote: String,
 }
 
 type Reply = Result<Value, String>;
@@ -97,6 +94,8 @@ struct App {
     ssh: Mutex<HashMap<String, mpsc::UnboundedSender<Cmd>>>,
     ev: broadcast::Sender<String>,
     tokens: Mutex<HashSet<String>>,
+    /// wrong passwords in a row, and until when logging in is refused
+    fails: Mutex<(u32, Option<std::time::Instant>)>,
     next_ws: AtomicU64,
 }
 
@@ -156,51 +155,18 @@ async fn conn_for(app: &Arc<App>, id: &str) -> Result<Arc<Conn>, String> {
     let dev = app.read().into_iter().find(|d| d.id == id).ok_or("Unknown machine")?;
     let key = key_from_string(&dev.agent_key).ok_or("This machine is not paired with Fleet Agent yet. Scan its QR code (run fleet-qr on it).")?;
     let port = if dev.agent_port == 0 { PORT } else { dev.agent_port };
-    let host = dev.agent_host.trim().trim_start_matches("https://").trim_start_matches("wss://").trim_end_matches('/').to_string();
-    let relay = Some(dev.agent_relay.trim().to_string()).filter(|r| !r.is_empty()).or_else(fleet_proto::default_relay);
-    let pref = dev.remote.as_str();
-    let ts = Some(dev.ts_host.trim().to_string()).filter(|t| !t.is_empty() && pref != "cloudflare");
-    let (host, relay) = if pref == "tailscale" { (String::new(), None) } else { (host, relay) };
+    // Straight to the machine first; if that fails and it has a Tailscale address, that one. Nothing in between.
+    let ts = Some(dev.ts_host.trim().to_string()).filter(|t| !t.is_empty() && *t != dev.host.trim());
     let at_home = same_network(dev.host.trim());
-    let remote = (!host.is_empty() || relay.is_some() || ts.is_some()) && !at_home;
-    let lan = connect((dev.host.as_str(), port), &key, Duration::from_millis(if at_home { 8000 } else if remote { 2500 } else { 6000 })).await;
-    let (tx, mut rx, route) = match lan {
-        Ok((t, r)) => (t, r, "lan"),
-        Err(lan_err) => {
-            let wrong_key = lan_err.to_string().contains("pairing key");
-            if !remote || wrong_key {
-                return Err(format!("AGENT:{lan_err}"));
-            }
-            let mut last = lan_err.to_string();
-            let mut got = None;
-            if let Some(t) = &ts {
-                match connect((t.as_str(), port), &key, Duration::from_secs(4)).await {
-                    Ok((tx, rx)) => got = Some((tx, rx, "tailscale")),
-                    Err(e) => last = format!("Could not reach it over Tailscale ({e}). Is Tailscale on, on both devices?"),
-                }
-            }
-            if got.is_none() && !host.is_empty() {
-                match connect_ws(&format!("wss://{host}"), &key, Duration::from_secs(12)).await {
-                    Ok((t, r)) => got = Some((t, r, "tunnel")),
-                    Err(e) => last = format!("Could not reach it through the tunnel ({e})"),
-                }
-            }
-            if got.is_none() {
-                if let Some(url) = &relay {
-                    match connect_relay(url, &key, Duration::from_secs(15)).await {
-                        Ok((t, r)) => got = Some((t, r, "relay")),
-                        Err(e) => {
-                            let m = e.to_string();
-                            last = if m.contains("1013") || m.contains("offline") || m.contains("handshake") { "It looks offline, or its Fleet Agent is not connected to the relay".to_string() } else { format!("Could not reach it through the relay ({m})") };
-                        }
-                    }
-                }
-            }
-            match got {
-                Some(g) => g,
-                None => return Err(format!("AGENT:{last}")),
-            }
-        }
+    let lan = connect((dev.host.trim(), port), &key, Duration::from_millis(if at_home { 8000 } else if ts.is_some() { 2500 } else { 6000 })).await;
+    let (tx, mut rx, route) = match (lan, ts) {
+        (Ok((t, r)), _) => (t, r, "lan"),
+        (Err(e), Some(t)) if !e.to_string().contains("pairing key") => match connect((t.as_str(), port), &key, Duration::from_secs(5)).await {
+            Ok((tx, rx)) => (tx, rx, "tailscale"),
+            Err(e2) if e2.to_string().contains("pairing key") => return Err(format!("AGENT:{e2}")),
+            Err(e2) => return Err(format!("AGENT:Could not reach it directly ({e}) or over Tailscale ({e2}). Is Tailscale on, on this server and on that machine?")),
+        },
+        (Err(e), _) => return Err(format!("AGENT:{e}")),
     };
     let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), dead: AtomicBool::new(false), route, chans: Mutex::new(ChanState::default()) });
     let c2 = c.clone();
@@ -555,7 +521,7 @@ async fn call(app: &Arc<App>, ws: u64, out: &mpsc::UnboundedSender<Message>, cmd
             let live = app.conns.lock().unwrap().get(&id).map(|c| !c.dead.load(Ordering::Relaxed)).unwrap_or(false);
             if !live {
                 let d = app.read().into_iter().find(|d| d.id == id);
-                let remote = d.map(|d| !d.ts_host.trim().is_empty() || (d.remote != "tailscale" && (!d.agent_host.trim().is_empty() || !d.agent_relay.trim().is_empty() || fleet_proto::default_relay().is_some()))).unwrap_or(false);
+                let remote = d.map(|d| !d.ts_host.trim().is_empty() && d.ts_host.trim() != d.host.trim()).unwrap_or(false);
                 if !remote {
                     return Ok(json!(false));
                 }
@@ -652,11 +618,30 @@ struct LoginBody {
 
 async fn api_login(State(app): State<Arc<App>>, h: HeaderMap, Json(b): Json<LoginBody>) -> Response {
     let path = app.dir.join("auth.json");
+    if b.password.len() > 1024 {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "That password is too long." }))).into_response();
+    }
+    if let Some(until) = app.fails.lock().unwrap().1 {
+        if std::time::Instant::now() < until {
+            return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "Too many wrong passwords. Wait a few minutes and try again." }))).into_response();
+        }
+    }
     let stored: Option<Value> = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok());
     let ok = match stored {
         Some(v) => {
             let salt = v["salt"].as_str().unwrap_or("");
             let ok = hash_pw(salt, &b.password) == v["hash"].as_str().unwrap_or("-");
+            {
+                let mut f = app.fails.lock().unwrap();
+                if ok {
+                    *f = (0, None);
+                } else {
+                    f.0 += 1;
+                    if f.0 >= 8 {
+                        *f = (0, Some(std::time::Instant::now() + Duration::from_secs(300)));
+                    }
+                }
+            }
             if !ok {
                 tokio::time::sleep(Duration::from_millis(1200)).await; // slows guessing down
             }
@@ -739,6 +724,19 @@ async fn ws_route(State(app): State<Arc<App>>, h: HeaderMap, up: WebSocketUpgrad
     if !authed(&app, &h) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    // only this site's own pages may connect (the cookie is SameSite=Strict as well; this is the second lock)
+    let host = h.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if let Some(origin) = h.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        // compare names without ports; behind a proxy that rewrites Host to a loopback address there is nothing to compare
+        let name = |x: &str| x.rsplit_once(':').filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit())).map(|(n, _)| n).unwrap_or(x).to_ascii_lowercase();
+        let o = name(origin.split("://").nth(1).unwrap_or(""));
+        let fwd = h.get("x-forwarded-host").and_then(|v| v.to_str().ok()).map(name).unwrap_or_default();
+        let hn = name(host);
+        let local = hn == "localhost" || hn.starts_with("127.") || hn == "[::1]";
+        if !local && o != hn && o != fwd {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
     up.max_message_size(8 << 20).on_upgrade(move |sock| ws_run(app, sock))
 }
 
@@ -785,6 +783,12 @@ async fn main() {
     let www = PathBuf::from(arg("FLEET_WEB_WWW", "./www"));
     let bind = arg("FLEET_WEB_BIND", "0.0.0.0:47810");
     std::fs::create_dir_all(&dir).expect("data folder");
+    #[cfg(unix)]
+    {
+        // passwords, keys and sessions live here: only this user may look
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
     let tokens: HashSet<String> = std::fs::read_to_string(dir.join("sessions.txt")).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(String::from).collect();
     let (ev, _) = broadcast::channel(512);
     let app = Arc::new(App {
@@ -797,6 +801,7 @@ async fn main() {
         ssh: Mutex::new(HashMap::new()),
         ev,
         tokens: Mutex::new(tokens),
+        fails: Mutex::new((0, None)),
         next_ws: AtomicU64::new(1),
     });
     let router = Router::new()

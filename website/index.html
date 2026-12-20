@@ -74,11 +74,11 @@ footer{border-top:1px solid var(--line);padding:34px 0 60px;color:var(--tx2);fon
 
   <header class="hero">
     <div>
-      <span class="tag">Linux · Android</span>
+      <span class="tag">Linux · Android · any browser</span>
       <h1>All your machines, <em>in your pocket.</em></h1>
       <p class="lead">See and control your computers and servers from your phone: the real screen with a trackpad and keyboard, a terminal, files and power. And your phone's music, volume and notifications right on your computer.</p>
       <div class="cta"><a class="btn pri" href="#download">Download Fleet</a><a class="btn" href="#features">See what it does</a></div>
-      <p class="fine">Encrypted from device to device. Nothing to set up on your router. No account needed.</p>
+      <p class="fine">Encrypted from device to device. No account, no cloud, no tracking. Free and open source.</p>
     </div>
     <div class="shots">
       <img class="d" src="img/desktop-swirl.png" alt="Fleet on a computer: stats, power and sound for a machine" width="1120" height="740">
@@ -93,17 +93,17 @@ footer{border-top:1px solid var(--line);padding:34px 0 60px;color:var(--tx2);fon
   <div class="grid">
     <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><h3>Real remote desktop</h3><p>The screen at its true shape, with a dotted trackpad, left and right click, scrolling and a keyboard. Several monitors show as small windows you tap to enlarge.</p></div>
     <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="3"/><path d="M7 11h.01M11 11h.01M15 11h.01M8 15h8"/></svg></div><h3>A keyboard with every key</h3><p>Ctrl, Alt, Super, Esc, arrows and F-keys, sent exactly as pressed. Fleet's own keyboard, not your phone's.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div><h3>Terminal</h3><p>A full SSH terminal that also works away from home, through the same secure connection.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div><h3>Terminal</h3><p>A full SSH terminal, at home or away. Fleet remembers each machine and warns you if it ever changes.</p></div>
     <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/></svg></div><h3>Power and sound</h3><p>Wake a sleeping PC, then lock, sleep, restart or shut it down. Change the volume and brightness, and keep it awake.</p></div>
     <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg></div><h3>Files and programs</h3><p>Browse and download files, watch CPU, memory and disks, and close programs that misbehave.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg></div><h3>Home or away</h3><p>On your Wi-Fi it connects directly. Away from home it uses a secure relay, your own Cloudflare Tunnel, or Tailscale.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg></div><h3>Home or away</h3><p>On your Wi-Fi it connects directly. Away from home it goes through Tailscale, your own private network. There is no Fleet cloud in between.</p></div>
   </div>
 </div></section>
 
 <section id="phone"><div class="wrap">
   <div class="split">
     <div>
-      <span class="tag">New</span>
+      <span class="tag">Phone and computer</span>
       <h2>Your phone, on your computer</h2>
       <p class="sub" style="margin-bottom:0">Pair as many phones as you like with one scan. Then your computer can do things with them.</p>
       <ul class="list">
@@ -129,9 +129,9 @@ footer{border-top:1px solid var(--line);padding:34px 0 60px;color:var(--tx2);fon
 
 <section id="how"><div class="wrap">
   <h2>Up and running in a minute</h2>
-  <p class="sub">There is nothing to configure on your router.</p>
+  <p class="sub">Nothing to configure on your router, and no account to make.</p>
   <div class="steps">
-    <div class="card"><h3>Install on your computer</h3><p>Download Fleet below. The installer also sets up the background service for remote control.</p></div>
+    <div class="card"><h3>Install on your computer</h3><p>One command, below. The installer also sets up Fleet Agent, the background service for remote control.</p></div>
     <div class="card"><h3>Open Fleet</h3><p>The computer app shows a QR code for this computer, and one more for pairing phones.</p></div>
     <div class="card"><h3>Scan with your phone</h3><p>In the phone app tap Add, then scan. It adds the computer and pairs the two.</p></div>
     <div class="card"><h3>Control it</h3><p>Tap a machine for its screen, terminal, files and power, at home or away.</p></div>
@@ -143,42 +143,40 @@ footer{border-top:1px solid var(--line);padding:34px 0 60px;color:var(--tx2);fon
 
 <section id="download"><div class="wrap">
   <h2>Download</h2>
-  <p class="sub">Fleet for your computer is downloaded from this page. The Android app comes from Google Play.</p>
+  <p class="sub">Fleet 1.0 is free. Every download comes from the project's <a href="https://github.com/viv1810x/c8-fleet/releases/latest">releases on GitHub</a>.</p>
   <div class="dl">
     <div class="card">
       <span class="tag">Computer</span>
       <h3>Fleet for Linux</h3>
-      <p style="color:var(--tx2);margin:0 0 16px">64-bit Linux, desktop or server. Installs the app and the Fleet Agent service.</p>
-      <a class="btn pri" href="downloads/fleet-linux-x86_64.tar.gz" download>Download for Linux</a>
-      <ol>
-        <li>Put <a href="downloads/install.sh" download>install.sh</a>, the download above and <a href="downloads/SHA256SUMS" download>SHA256SUMS</a> in one folder.</li>
-        <li>In a terminal in that folder run:</li>
-      </ol>
-      <pre>FLEET_LOCAL_DIR=. bash install.sh</pre>
-      <p style="color:var(--tx2);font-size:14px;margin:0">On a server with no desktop add <code>--server</code>. The installer checks the file against SHA256SUMS before installing.</p>
+      <p style="color:var(--tx2);margin:0 0 12px">64-bit Linux. Installs the app and the Fleet Agent service. Paste this in a terminal:</p>
+      <pre>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash</pre>
+      <p style="color:var(--tx2);margin:14px 0 12px"><b>Server with no desktop?</b> This installs only Fleet Agent, one small program:</p>
+      <pre>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --server</pre>
+      <p style="color:var(--tx2);font-size:14px;margin:12px 0 0">Nothing needs root. The installer checks every file against the release's SHA256SUMS before installing.</p>
     </div>
     <div class="card">
       <span class="tag">Phone</span>
       <h3>Fleet for Android</h3>
-      <p style="color:var(--tx2);margin:0 0 16px">Buy it once on Google Play. Updates arrive automatically.</p>
-      <a class="btn pri" href="#" id="play" onclick="return false">Get it on Google Play</a>
-      <p class="fine">The link goes live when the app is published.</p>
-      <h3 style="margin-top:28px;font-size:19px">Server program</h3>
-      <p style="color:var(--tx2);margin:0 0 12px">Running a lot of machines? Host your own relay for remote access: one small program, no interface.</p>
-      <a class="btn" href="downloads/fleet-relay-linux-x86_64.tar.gz" download>Download fleet-relay</a>
+      <p style="color:var(--tx2);margin:0 0 16px">Download the app, open the file and allow the install when Android asks.</p>
+      <a class="btn pri" href="https://github.com/viv1810x/c8-fleet/releases/latest">Download for Android</a>
+      <h3 style="margin-top:28px;font-size:19px">iPhone, tablet or any browser</h3>
+      <p style="color:var(--tx2);margin:0 0 12px">Fleet Web is the same app in a browser, behind a password, hosted on one of your own machines:</p>
+      <pre>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --web</pre>
     </div>
   </div>
 </div></section>
 
 <section id="faq"><div class="wrap">
   <h2>Questions</h2>
-  <details><summary>Is my connection private?</summary><p>Yes. Fleet connects your devices end to end with a key made when you pair them. The key never leaves your devices, and a relay, if used, only passes along data it cannot read.</p></details>
-  <details><summary>Do I need an account?</summary><p>No. You pair your own phone and computers by scanning a code.</p></details>
-  <details><summary>Does it work away from home?</summary><p>Yes. At home it connects directly over your Wi-Fi and uses nothing else. Away from home it uses a secure relay, or your own Cloudflare Tunnel or Tailscale if you prefer.</p></details>
-  <details><summary>Which systems are supported?</summary><p>Computers and servers running 64-bit Linux, and phones running Android. More are planned.</p></details>
-  <details><summary>Can I see my phone's screen on my computer?</summary><p>Not yet. It is planned for a later update. For now your computer shows your phone's notifications and controls its music, volume and ringing.</p></details>
+  <details><summary>Is my connection private?</summary><p>Yes. Fleet connects your devices end to end with a key made when you add a machine. The key stays on your devices, and nothing passes through a Fleet server, because there is none.</p></details>
+  <details><summary>What data does Fleet collect?</summary><p>None. There is no account, no analytics and no advertising. Your machine list and any passwords you save stay on your own devices. The full list of what Fleet handles is in the <a href="https://github.com/viv1810x/c8-fleet/blob/v1.0.0/PRIVACY.md">privacy page</a>.</p></details>
+  <details><summary>Do I need an account?</summary><p>No. You add your own machines and pair your phone by scanning a code.</p></details>
+  <details><summary>Does it work away from home?</summary><p>Yes, with Tailscale, a free private network between your devices. Install it on the machine and on your phone, scan the machine's code again, and Fleet switches to it by itself whenever you are away.</p></details>
+  <details><summary>Which systems are supported?</summary><p>Computers and servers running 64-bit Linux, and phones running Android. On an iPhone, a tablet or any other computer, use Fleet Web in the browser.</p></details>
+  <details><summary>Can I see my phone's screen on my computer?</summary><p>Not yet. For now your computer shows your phone's notifications and controls its music, volume and ringing.</p></details>
+  <details><summary>Is it open source?</summary><p>Yes. The code for the apps, Fleet Agent and Fleet Web is on <a href="https://github.com/viv1810x/c8-fleet">GitHub</a>.</p></details>
 </div></section>
 
-<div class="wrap"><footer><div>© Fleet. Your connection is end-to-end encrypted with a key that never leaves your devices.</div><div><a href="#features">Features</a> · <a href="#phone">Your phone</a> · <a href="#download">Download</a></div></footer></div>
+<div class="wrap"><footer><div>Fleet 1.0. End-to-end encrypted, with keys that stay on your devices.</div><div><a href="#features">Features</a> · <a href="#download">Download</a> · <a href="https://github.com/viv1810x/c8-fleet">GitHub</a> · <a href="https://github.com/viv1810x/c8-fleet/blob/v1.0.0/PRIVACY.md">Privacy</a></div></footer></div>
 </body>
 </html>

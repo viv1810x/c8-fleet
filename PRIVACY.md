@@ -1,0 +1,102 @@
+# Fleet privacy
+
+Short version: **Fleet has no servers, no accounts, no ads and no analytics. The developer of Fleet receives nothing
+from you, ever.** Everything Fleet handles stays on your own devices or travels directly between them, encrypted.
+
+This page names every piece of data Fleet touches, where it is kept and where it goes. It covers the phone app
+(Android), the computer app (Linux), Fleet Agent (the service on each machine) and Fleet Web (the optional
+browser version you host yourself).
+
+Last updated: 19 December 2026, for Fleet 1.0.
+
+## What Fleet keeps on your device
+
+All of this is stored only on the device where you entered it, in the app's private folder, readable only by you.
+
+| Data | Why | Where |
+| --- | --- | --- |
+| Your machines: name, address, Tailscale address, MAC address, tab and system type | To list them, check whether they are online and wake them | `devices.json` |
+| SSH details: port, username, and the password or private key **if you choose to save them** | To open a terminal without asking each time | `devices.json` |
+| SSH host-key fingerprint of each machine | To warn you if a machine's identity changes | `devices.json` |
+| Fleet Agent pairing key of each machine | To prove to the machine that this app may control it | `devices.json` |
+| Phone and computer pairing: the other device's name, its addresses and the secret the two share | To keep the phone and the computer connected | `desktop.json` on the phone, `phones.json` on the computer |
+| Your look: theme, accent, machine colours, whether you saw the introduction | Preferences | the app's local storage |
+
+Uninstalling the app (or clearing its data) deletes all of it. On Linux the folder is `~/.local/share/com.c8.fleet`.
+
+## What travels, and to whom
+
+Fleet only ever talks to **your own devices**: the machines you added and the computer or phone you paired.
+
+| From → to | What | Protection |
+| --- | --- | --- |
+| App → your machine (Fleet Agent) | Your requests (screen, mouse and keyboard, power, sound, brightness, files, programs) and the answers, including the live picture of that machine's screen and any file you download | Encrypted end to end (Noise protocol, ChaCha20-Poly1305) with the pairing key from the QR code |
+| App → your machine (SSH) | The terminal session, your SSH username and password or key | SSH's own encryption |
+| App → your network | A Wake-on-LAN packet with the machine's MAC address; a connection test to see whether a machine is online | Local network only |
+| Phone → your paired computer | Phone model, battery level and charging state, media volume, what is playing (title, artist, app) and whether the phone is ringing | Encrypted link, key made when pairing |
+| Phone → your paired computer | **Your notifications** (app name, title, text), only if you turn this on and grant Notification access. Ongoing and private notifications are skipped. Shown on the computer and not stored | Same encrypted link |
+| Phone → your paired computer | The machines you added on the phone (without SSH passwords or SSH keys), so the computer app lists them too; the phone's network address | Same encrypted link |
+| Computer → your paired phone | The computer's name, its machine list (without passwords or keys), text you choose to send to the phone, and play / pause / volume / ring requests | Encrypted |
+
+Away from home, Fleet reaches a machine through **Tailscale**, if you installed it on both devices. Tailscale is a
+separate product with its own privacy policy; Fleet's traffic inside it is still encrypted end to end by Fleet.
+Fleet itself has no relay or cloud service in between.
+
+Pairing a phone with a computer uses the 6-digit code on the computer's screen. The code is never sent: it is turned
+into a key, and a wrong code simply cannot be decrypted.
+
+## What Fleet Agent can do on a machine
+
+Fleet Agent runs on a machine you installed it on. Anyone who holds that machine's pairing key (it is in the QR code
+and in `fleet-qr --link`) can, as your user on that machine: see and control the screen (the desktop asks you once to
+allow this), read, download, create and delete your files, list and stop your programs, change volume and
+brightness, and lock, sleep, restart or shut it down. **Treat the QR code and the link like a password.** Run
+`fleet-agent reset-key` to cut off every app that had the old key. The agent stores only its key and the desktop's
+"allow screen sharing" answer in `~/.config/fleet-agent`. It keeps no log of what you do and sends nothing anywhere
+except to the app that is connected to it.
+
+## Fleet Web (optional, self-hosted)
+
+If you run Fleet Web on your own server, that server stores your password as a salted hash, your sign-in sessions,
+and the same machine list as the app (including saved SSH passwords and agent keys) in its data folder, readable
+only by the account that runs it. Your browser gets one cookie (`fleet_s`) that keeps you signed in. Serve it over
+HTTPS or Tailscale so your password is not sent in the clear.
+
+## Android permissions
+
+| Permission | Used for |
+| --- | --- |
+| Internet, local network (Nearby devices on Android 16 and later) | Reaching your own machines |
+| Camera | Scanning a machine's QR code. The picture is processed on the phone and is not saved or sent |
+| Notification access (you grant this by hand in Settings; optional) | Showing your phone's notifications on your paired computer, and reading what is playing |
+| Foreground service, post notifications | Keeping the link to your computer open in the background, with a visible notification you can turn off |
+| Vibrate | A short buzz when a code is scanned |
+
+Fleet does not use your location, contacts, microphone, photos, messages or advertising ID.
+
+## Other parties
+
+- **Google ML Kit** reads QR codes on the phone (through Google Play services). The camera picture never leaves
+  the phone. ML Kit itself may send Google technical usage and diagnostic information about the scanner, as described
+  in Google's ML Kit data disclosure. Fleet adds nothing to it.
+- **GitHub** hosts the downloads. Downloading or updating Fleet contacts GitHub like any other download.
+- Links you open from Fleet (a machine's "remote link") open in your browser or the app registered for them.
+
+## Google Play "Data safety" answers
+
+- Does the app collect or share any of the required user data types? **No.** Nothing is sent to the developer or to
+  third parties by Fleet's own code; data is processed on the device or sent only to the user's own devices
+  (end-to-end encrypted, which Google Play does not count as collection).
+- Is all data encrypted in transit? **Yes.**
+- Can users request that data is deleted? **Yes**: clearing the app's data or uninstalling it removes everything.
+- The barcode scanner library (Google ML Kit, part of Google Play services) may collect diagnostics as noted above.
+
+## Children
+
+Fleet is a tool for managing your own computers. It is not directed at children and knowingly collects nothing from
+anyone.
+
+## Changes and contact
+
+Changes to this page are recorded in the project's history on GitHub. Questions: open an issue at
+<https://github.com/viv1810x/c8-fleet/issues>.

@@ -28,9 +28,22 @@ object FleetWidgets {
     private val ROWS = 5
     private val ids = { p: String, i: Int -> p + i }
 
+    // the app keeps its machine list in its private data folder; where exactly depends on the Android version
+    private fun devicesFile(ctx: Context): File? {
+        val roots = listOf(ctx.dataDir, ctx.filesDir, File(ctx.dataDir, ctx.packageName))
+        roots.map { File(it, "devices.json") }.firstOrNull { it.isFile }?.let { return it }
+        fun walk(f: File, depth: Int): File? {
+            if (depth > 3) return null
+            val kids = f.listFiles() ?: return null
+            for (k in kids) if (k.isFile && k.name == "devices.json") return k
+            for (k in kids) if (k.isDirectory && k.name != "cache" && k.name != "code_cache" && k.name != "app_webview") walk(k, depth + 1)?.let { return it }
+            return null
+        }
+        return walk(ctx.dataDir, 0)
+    }
+
     private fun load(ctx: Context): List<M> {
-        val f = File(ctx.filesDir, "devices.json")
-        if (!f.exists()) return emptyList()
+        val f = devicesFile(ctx) ?: return emptyList()
         return try {
             val a = JSONArray(f.readText())
             val out = ArrayList<M>()
@@ -55,12 +68,12 @@ object FleetWidgets {
     } catch (e: Exception) { false }
 
     fun wake(mac: String): Boolean = try {
-        val b = mac.split(":", "-").map { it.toInt(16).toByte() }.toByteArray()
+        val b = mac.trim().split(":", "-").map { it.toInt(16).toByte() }.toByteArray()
         require(b.size == 6)
         val pkt = ByteArray(6) { 0xFF.toByte() } + ByteArray(96) { b[it % 6] }
         DatagramSocket().use { s ->
             s.broadcast = true
-            s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName("255.255.255.255"), 9))
+            for (port in intArrayOf(9, 7)) s.send(DatagramPacket(pkt, pkt.size, InetAddress.getByName("255.255.255.255"), port))
         }
         true
     } catch (e: Exception) { false }

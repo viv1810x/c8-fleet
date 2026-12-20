@@ -8,13 +8,7 @@ async fn main() {
     let host = a.first().cloned().unwrap_or("127.0.0.1".into());
     let base = std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".config"));
     let key = key_from_string(&std::env::var("FLEET_KEY").unwrap_or_else(|_| std::fs::read_to_string(base.join("fleet-agent/key")).unwrap())).unwrap();
-    let (mut tx, mut rx) = if let Some(u) = host.strip_prefix("relay+") {
-        fleet_proto::connect_relay(u, &key, Duration::from_secs(15)).await.expect("connect")
-    } else if host.starts_with("ws://") || host.starts_with("wss://") {
-        fleet_proto::connect_ws(&host, &key, Duration::from_secs(8)).await.expect("connect")
-    } else {
-        connect((host.as_str(), PORT), &key, Duration::from_secs(5)).await.expect("connect")
-    };
+    let (mut tx, mut rx) = connect((host.as_str(), PORT), &key, Duration::from_secs(5)).await.expect("connect");
     let mut id = 1;
     let mut i = 1;
     while i < a.len() {

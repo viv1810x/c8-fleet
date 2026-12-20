@@ -1,166 +1,165 @@
 # Fleet
 
-One app for all your computers and servers, on Linux and Android.
-See what is online, open an SSH terminal, wake a sleeping PC, and **see and control its screen**,
-power, sound, files and more. Also pairs your phones with your computer: their notifications show on the computer, it can play and skip their music, change their volume and make them ring, and computers you add on a phone are sent to the computer app too.
+One app for all your computers and servers. See what is online, **see and control the screen**, open a terminal,
+wake a sleeping PC, and reach power, sound, files and running programs, from your phone, your computer or a browser.
 
-The look is yours to pick: colour themes (Midnight, Violet, Swirl, Ocean, Forest, Sunset, Black, Paper) plus accent colour, corners and spacing.
+- **Android** app and **Linux** app, with the same design on both.
+- **Fleet Web**: the same app in a browser (iPhone, tablet, any computer), hosted on your own machine.
+- **No account, no cloud, no tracking.** Fleet talks straight to your machines, encrypted end to end.
+  See [PRIVACY.md](PRIVACY.md) for exactly what data Fleet handles.
 
-Machines live in two tabs: **Personal computers** and **Servers**.
+Fleet also pairs your phone with your computer: the phone's notifications show on the computer, and the computer can
+play, pause and skip its music, change its volume and make it ring.
 
-## Fleet Agent (the part that runs on each machine)
+## How it fits together
 
-Fleet Agent is a small program, written for Fleet, that gives the app everything below. There is no VNC and no other
-remote-desktop app to install. Traffic is encrypted end to end (Noise protocol, ChaCha20-Poly1305) with a key that
-only reaches the phone through the QR code.
+| Piece | Where it runs | What it does |
+| --- | --- | --- |
+| **Fleet** (the app) | Your phone (Android) and your computer (Linux) | Lists your machines and controls them |
+| **Fleet Agent** | Every machine you want to control | Gives the app the screen, power, sound, files and more |
+| **Fleet Web** (optional) | One always-on machine | Serves the app to any browser, behind a password |
+
+## What you can do with a machine
 
 | Area | What you can do |
 | --- | --- |
-| Screen | See the desktop live, move the mouse, click, scroll, type, press keys (Ctrl, Alt, arrows, …) |
-| Power | Lock, sleep, restart, shut down (with confirmation) |
-| Sound and media | Volume, mute, play/pause/next/previous for the current player |
-| Brightness | Screen backlight, on machines that have one |
-| Keep awake | Stops sleep and screen blanking until you turn it off |
+| Screen | See the desktop live, move the mouse, click, scroll, type, press keys (Ctrl, Alt, arrows, …). Several monitors are supported |
+| Terminal | A full SSH terminal |
+| Power | Wake (Wake-on-LAN), lock, sleep, restart, shut down |
+| Sound and media | Volume, mute, play / pause / next / previous |
+| Brightness, keep awake | Screen backlight; stop sleep and screen blanking |
 | System | Processor, memory, disk, temperature, battery, uptime; list and close programs |
-| Files | Browse, make folders, delete, and download to the phone (Downloads/Fleet) |
+| Files | Browse, make folders, delete, download |
 
 The screen needs a Wayland desktop with PipeWire and GStreamer (`gst-launch-1.0` with the `pipewiresrc` and `jpegenc`
-plugins). The desktop asks once whether to allow screen sharing, and remembers the answer.
-Everything else works on any Linux with systemd, including servers.
+plugins). The desktop asks once whether to allow screen sharing and remembers the answer. Everything else works on any
+Linux with systemd, including servers with no desktop.
 
-## Install on Linux
+## Install
 
-The repo is private, so the installer uses the GitHub CLI (`gh auth login` once).
-
-Personal computer (the app plus Fleet Agent):
+### Linux computer (the app and Fleet Agent)
 
 ```
-gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash
+curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash
 ```
 
-Server (only Fleet Agent, a small static program, no desktop libraries):
+Start it with `fleet` or from your app menu. The app needs WebKitGTK 4.1 and GTK 3; the installer tells you the
+package command if they are missing.
+
+### Server (only Fleet Agent: one small static program)
 
 ```
-gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server
+curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --server
 ```
 
-The installer also starts Fleet Agent as a user service that runs at login (and, with lingering enabled, at boot).
-Without systemd, run `fleet-agent run` yourself.
+The installer starts Fleet Agent as a user service that runs at login (and, with lingering enabled, at boot).
+Without systemd, run `fleet-agent run` yourself. Nothing needs root. Downloads are checked against `SHA256SUMS`.
+Remove everything with `install.sh --uninstall`.
 
-No `gh` on that machine? Use a token instead: `export GITHUB_TOKEN=…` (read access to the repo)
-and run the same installer from a copy of `install.sh`.
+### Android
 
-Start the app with `fleet`. Remove everything with `install.sh --uninstall`.
-The app needs WebKitGTK 4.1 and GTK 3; the installer tells you the package command if they are missing.
+Download `fleet-<version>-android.apk` from the [latest release](https://github.com/viv1810x/c8-fleet/releases/latest)
+and open it (allow installs from this source when Android asks). Updates install over the old version.
+On newer Android versions, allow access to devices on your local network when asked, so Fleet can reach your machines.
 
-## Install on Android
+## Add a machine
 
-Download `fleet-*-android.apk` from the latest release and open it
-(allow installs from this source when Android asks). Updates install over the old version.
-On Android 17 and later, allow "Nearby devices" when asked, so Fleet can reach machines on your network.
+1. On the machine, run `fleet-qr` in a terminal. It shows a QR code.
+2. In Fleet on your phone tap **Add**, then **Scan a QR code**.
+   In the computer app or a browser, run `fleet-qr --link` instead and paste the link it prints.
+3. Check the details and save. For the terminal, Fleet asks for the SSH password when you first connect.
 
-## Reach your machines from anywhere
+The code carries the machine's name, address, SSH port and user, MAC address (for Wake-on-LAN), its Tailscale address
+if it has one, and the Fleet Agent pairing key. **Treat the code and the link like a password**: whoever has them can
+control that machine. No SSH password is ever in the code. `fleet-agent reset-key` makes a new key and cuts off every
+app that had the old one.
 
-**Built in, nothing to set up.** Fleet Agent connects out to the Fleet relay, and the app finds it there, so a machine you
-paired with the QR code works from outside your home network too, without Tailscale, a VPN or an open port. Everything is
-end-to-end encrypted with the pairing key, so the relay only carries ciphertext (details and how to run the relay in
-[relay-worker/](relay-worker/README.md)). Fleet always tries the direct connection first (2.5 seconds), then the relay.
-A machine reached remotely shows "via relay" and starts the screen at lower quality.
+Machines live in two tabs, **Computers** and **Servers**. `fleet-qr` picks the right one; change it any time under Edit.
+
+## Away from home: Tailscale
+
+At home Fleet connects directly over your own network. To reach your machines from anywhere, use
+[Tailscale](https://tailscale.com) (a free private network between your devices):
+
+1. Install Tailscale on the machine and on your phone (or wherever you use Fleet), and sign in on both.
+2. Run `fleet-qr` on the machine again and scan the new code. It now carries the Tailscale address.
+
+Fleet tries the home address first and falls back to the Tailscale address by itself, so one entry works at home and
+away. A machine reached that way shows "via Tailscale". Fleet has no relay or cloud service of its own: if a
+machine is on neither your network nor Tailscale, Fleet cannot reach it, and nobody else can either.
+
+## Pair your phone with your computer
+
+Open Fleet on the computer, click the phone icon and scan the code it shows with Fleet on the phone (Add, then Scan a
+QR code). One scan adds the computer to the phone and pairs the two apps. After that:
+
+- your phone's notifications show on the computer (turn it on in Fleet on the phone, under Computer),
+- the computer can play, pause and skip the phone's music, change its volume and make it ring,
+- machines you add on the phone appear in the computer app too.
+
+Unpairing on either side removes the pairing on both. Phone and computer need to be on the same network for this.
+
+## Fleet Web: Fleet in a browser
+
+For an iPhone, a tablet, or a computer where you cannot install anything. Run it on one always-on machine:
 
 ```
-fleet-agent relay status          what it uses
-fleet-agent relay off             don't use the relay on this machine (it stays reachable on the home network)
-fleet-agent relay set <url>       use your own relay instead
+curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --web
 ```
 
-The relay address is built into each release (`fleet-proto/relay-default.txt`). If this release has none, remote access
-stays off until you deploy the relay or use your own tunnel below.
-
-### Run the relay on your own server
-
-`fleet-relay` is the headless server program behind that relay (no UI, one 0.9 MB static binary). Run it on a server
-and put it on the internet with a Cloudflare Tunnel, which gives it your own domain and HTTPS with no open ports:
-
-```
-gh release download -R viv1810x/c8-fleet -p install-relay.sh -O - | bash    # installs and starts the service
-fleet-relay tunnel install-cloudflared                                      # checksum-verified download
-fleet-relay tunnel set relay.example.com                                    # paste the tunnel token when asked
-curl https://relay.example.com/health                                       # {"ok":true,"agents":0,"sessions":0}
-```
-
-In Cloudflare, give the tunnel a public hostname (`relay.example.com`, service type HTTP, URL `localhost:47900`).
-Then put `wss://relay.example.com` in `fleet-proto/relay-default.txt` and rebuild so every install uses it, or set it per
-machine with `fleet-agent relay set wss://relay.example.com`. It speaks the same protocol as the Cloudflare Worker in
-`relay-worker/`, so you can switch between them without a new release. `/health` shows how many machines are online.
-
-### Or use your own Cloudflare Tunnel
-
-If you would rather not use the shared relay, you can use your own Cloudflare Tunnel instead.
-
-On your home network Fleet connects directly. To control a machine from outside it, without Tailscale or any VPN,
-use a free Cloudflare Tunnel. Fleet Agent carries its encrypted protocol over a WebSocket through the tunnel, so
-Cloudflare only sees ciphertext, and anyone without the pairing key is turned away at the handshake. You need a
-Cloudflare account and a domain on it. Set it up once per machine:
-
-1. In Cloudflare **Zero Trust → Networks → Tunnels → Create a tunnel** (type *Cloudflared*). Copy the install
-   command it shows (it contains the token).
-2. On the tunnel's **Public hostname** tab add `fleet.yourdomain.com` with service type **HTTP** and URL
-   `localhost:47802`. (Port 47802 is the agent's tunnel door. It only listens on the machine itself.)
-3. On the machine:
-
-   ```
-   fleet-agent tunnel install-cloudflared        # downloads cloudflared, checksum verified (skip if you have it)
-   fleet-agent tunnel set fleet.yourdomain.com   # then paste the install command or token when asked
-   fleet-qr                                      # scan the new code with Fleet
-   ```
-
-Fleet tries the direct connection first (2.5 seconds), then the tunnel, so the same entry works at home and away.
-A machine reached through the tunnel shows "via tunnel" and starts the screen at lower quality.
-Check it with `fleet-agent tunnel status`; remove it with `fleet-agent tunnel off`.
-The phone widgets only check the local network, so remote machines show as offline there.
+Then open `http://<that-machine>:47810` and **choose a password straight away** (the first visitor sets it).
+Add machines with Add, then paste the link from `fleet-qr --link`. Away from home, open it over Tailscale; for HTTPS
+(and a proper home-screen app on iPhone) put it behind `tailscale serve`. Details in [fleet-web/](fleet-web/README.md).
 
 ## Home-screen widgets (Android)
 
 Long-press the home screen, choose Widgets, then Fleet:
 
-- **Fleet machines** (4x3): up to five machines with live online/offline status and a **Wake** button for sleeping PCs. Tap a machine to open Fleet, ↻ to refresh.
-- **Fleet status** (2x1): "3 / 5 machines online" at a glance.
+- **Fleet machines**: up to five machines with online/offline status and a **Wake** button for sleeping PCs.
+- **Fleet status**: "3 / 5 machines online" at a glance.
 
-They refresh every 30 minutes, when you tap ↻, and whenever you leave the app. They follow the phone's light or dark theme.
+They refresh every 30 minutes, when you tap ↻, and whenever you leave the app.
 
-## Add a machine with a QR code
+## Security in short
 
-1. On the machine, open a terminal and run `fleet-qr`.
-2. In Fleet on the phone tap **+ → Scan a QR code** and point the camera at the terminal.
-3. The details and the Fleet Agent key are filled in. Tap Save. For a terminal, enter the SSH password once.
+- App ↔ Fleet Agent: Noise protocol (`NNpsk0`, X25519, ChaCha20-Poly1305, BLAKE2s) with a 256-bit key that only
+  travels in the QR code or link. A client without the key never gets past the handshake.
+- Phone ↔ computer pairing: keyed with the 6-digit code on the computer's screen, which is never sent. Everything
+  after that uses a key made while pairing.
+- SSH: host keys are remembered on first use and checked afterwards. Passwords are only stored if you ask.
+- Saved machines (which can include SSH passwords and agent keys) are kept in a file only your user can read.
+- Fleet Agent listens on port 47801, the computer app on 47800 and 47804 (phone pairing), Fleet Web on 47810.
+  None of them needs to be opened to the internet, and you should not do so.
 
-The code carries the name, address, SSH port and user, MAC address (for Wake-on-LAN), and the Fleet Agent key.
-It picks the **Servers** tab on machines without a desktop. No password is ever put in the code.
-Already added a machine before? Scan its new code and Fleet pairs the agent with the existing entry.
-Options: `fleet-qr --help` (for example `--host <tailscale-ip>` to add a machine you reach over Tailscale).
-`fleet-agent reset-key` makes a new key and cuts off every phone that had the old one.
-
-## Pair phone and computer
-
-Open Fleet on the computer, tap ⇄, and scan the QR code from the phone (⇄ → Scan QR code, or the Scan option under +).
+Found a security problem? Please open an issue, or contact the maintainer privately through GitHub first if it is
+sensitive.
 
 ## Commands
 
 ```
+fleet-qr                      show the QR code that adds this machine (fleet-qr --help for options)
+fleet-qr --link               print the same thing as a link to paste
 fleet-agent run               run in the foreground
 fleet-agent install-service   install and start it as a systemd user service
 fleet-agent uninstall-service stop and remove it
-fleet-agent qr                show the QR code (same as fleet-qr)
 fleet-agent reset-key         create a new pairing key
-fleet-agent relay ...         remote access through the Fleet relay: status | on | off | set <url> | reset
-fleet-agent tunnel ...        your own Cloudflare Tunnel: set <hostname> <token> | status | off | install-cloudflared
 ```
 
-## Build
+## Build from source
+
+Needs Rust, the Tauri CLI (`cargo install tauri-cli`), and for Android the Android SDK and NDK.
 
 ```
-cargo tauri build --no-bundle                                                         # Linux app
+cargo tauri build --no-bundle                                                           # Linux app (run in src-tauri/)
 cargo build --release --manifest-path fleet-agent/Cargo.toml --target x86_64-unknown-linux-musl
-cargo tauri android build --apk --target aarch64                                      # Android (sign it afterwards)
-packaging/make-release.sh                                                             # tarball + checksums
+CC_x86_64_unknown_linux_musl=gcc cargo build --release --manifest-path fleet-web/Cargo.toml --target x86_64-unknown-linux-musl
+cargo tauri android build --apk --target aarch64                                        # Android (sign it afterwards)
+packaging/make-release.sh                                                               # tarballs + checksums
 ```
+
+Tests: `cargo test` in `fleet-proto/`, and `cargo test --lib -- --test-threads=1` in `src-tauri/` (close the Fleet
+app first; the tests use its ports).
+
+## Credits
+
+Fleet builds on open-source software, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

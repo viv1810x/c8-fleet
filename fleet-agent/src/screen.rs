@@ -15,7 +15,7 @@ use std::{
     os::fd::{AsRawFd, OwnedFd},
     process::Stdio,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     time::Duration,
@@ -51,9 +51,18 @@ pub struct Run {
     fd: OwnedFd,
     pub frames: broadcast::Sender<Arc<Frame>>,
     last: Arc<std::sync::Mutex<Vec<Option<Arc<Frame>>>>>,
-    pipes: Mutex<Vec<(Child, JoinHandle<()>)>>,
+    pipes: Mutex<Vec<Pipe>>,
+    /// set when a picture pipeline ended by itself: sharing was stopped on the machine, or GStreamer died
+    dead: Arc<AtomicBool>,
     params: std::sync::Mutex<(u32, u32, u32)>,
     view: std::sync::Mutex<Option<usize>>,
+}
+
+/// One running picture pipeline. `stopping` is set before we end it ourselves, so its reader does not report a failure.
+struct Pipe {
+    child: Child,
+    reader: JoinHandle<()>,
+    stopping: Arc<AtomicBool>,
 }
 
 static RUN: Mutex<Option<(Arc<Run>, usize)>> = Mutex::const_new(None);
@@ -72,22 +81,30 @@ pub fn forget() {
 pub async fn acquire(maxw: u32, fps: u32, quality: u32) -> Result<Arc<Run>, String> {
     let mut g = RUN.lock().await;
     if let Some((r, n)) = g.as_mut() {
-        *n += 1;
-        return Ok(r.clone());
+        if !r.is_dead() {
+            *n += 1;
+            return Ok(r.clone());
+        }
+    }
+    // the previous capture ended on the machine: clear it away and ask again
+    if let Some((old, _)) = g.take() {
+        old.stop_pipes().await;
+        let _ = old.session.close().await;
     }
     let run = Arc::new(start(maxw.clamp(320, 3840), fps.clamp(1, 60), quality.clamp(20, 95)).await?);
     *g = Some((run.clone(), 1));
     Ok(run)
 }
 
-pub async fn release() {
+/// Gives back a capture got from `acquire`. A capture that was already replaced (it had died) counts for nothing.
+pub async fn release(run: &Arc<Run>) {
     let mut g = RUN.lock().await;
     let done = match g.as_mut() {
-        Some((_, n)) => {
+        Some((r, n)) if Arc::ptr_eq(r, run) => {
             *n = n.saturating_sub(1);
             *n == 0
         }
-        None => false,
+        _ => false,
     };
     if done {
         if let Some((r, _)) = g.take() {
@@ -97,21 +114,33 @@ pub async fn release() {
     }
 }
 
-async fn start(maxw: u32, fps: u32, quality: u32) -> Result<Run, String> {
-    let es = |e: ashpd::Error| {
-        let s = e.to_string();
-        if s.to_lowercase().contains("cancel") || s.contains("denied") {
-            "Screen sharing was declined on the machine. Allow it when the prompt appears there.".to_string()
-        } else {
-            format!("Screen sharing is not available here: {s}")
-        }
-    };
-    let rd = RemoteDesktop::new().await.map_err(es)?;
-    let sc = Screencast::new().await.map_err(es)?;
-    let session = rd.create_session(Default::default()).await.map_err(es)?;
+fn es(e: ashpd::Error) -> String {
+    let s = e.to_string();
+    if s.to_lowercase().contains("cancel") || s.contains("denied") {
+        "Screen sharing was declined on the machine. Allow it when the prompt appears there.".to_string()
+    } else {
+        format!("Screen sharing is not available here: {s}")
+    }
+}
+
+fn save_token(t: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let p = token_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let _ = std::fs::remove_file(&p); // so an older, more widely readable file is not reused
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&p) {
+        let _ = f.write_all(t.as_bytes());
+    }
+}
+
+/// Asks the desktop for the screens and for mouse and keyboard control. Returns the shared monitors and the PipeWire door.
+async fn negotiate(rd: &RemoteDesktop, sc: &Screencast, session: &Session<RemoteDesktop>) -> Result<(Vec<Mon>, OwnedFd), String> {
     let token = std::fs::read_to_string(token_path()).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     rd.select_devices(
-        &session,
+        session,
         SelectDevicesOptions::default()
             .set_devices(DeviceType::KEYBOARD | DeviceType::POINTER)
             .set_persist_mode(PersistMode::ExplicitlyRevoked)
@@ -120,23 +149,19 @@ async fn start(maxw: u32, fps: u32, quality: u32) -> Result<Run, String> {
     .await
     .map_err(es)?;
     sc.select_sources(
-        &session,
+        session,
         SelectSourcesOptions::default().set_cursor_mode(CursorMode::EMBEDDED).set_sources(SourceType::MONITOR).set_multiple(true),
     )
     .await
     .map_err(es)?;
-    let started = tokio::time::timeout(Duration::from_secs(120), rd.start(&session, None, Default::default()))
+    let started = tokio::time::timeout(Duration::from_secs(120), rd.start(session, None, Default::default()))
         .await
         .map_err(|_| "Nobody answered the screen sharing prompt on the machine".to_string())?
         .map_err(es)?
         .response()
         .map_err(es)?;
     if let Some(t) = started.restore_token() {
-        let p = token_path();
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        let _ = std::fs::write(&p, t);
+        save_token(t);
     }
     let mut mons: Vec<Mon> = started
         .streams()
@@ -151,25 +176,46 @@ async fn start(maxw: u32, fps: u32, quality: u32) -> Result<Run, String> {
         return Err("The machine did not share a screen".into());
     }
     mons.sort_by_key(|m| (m.x, m.y)); // numbered left to right
+    let fd = sc.open_pipe_wire_remote(session, Default::default()).await.map_err(es)?;
+    Ok((mons, fd))
+}
+
+async fn start(maxw: u32, fps: u32, quality: u32) -> Result<Run, String> {
+    let rd = RemoteDesktop::new().await.map_err(es)?;
+    let sc = Screencast::new().await.map_err(es)?;
+    let session = rd.create_session(Default::default()).await.map_err(es)?;
+    let (mons, fd) = match negotiate(&rd, &sc, &session).await {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = session.close().await; // do not leave a half-made sharing session behind
+            return Err(e);
+        }
+    };
     let n_mons = mons.len();
-    let fd = sc.open_pipe_wire_remote(&session, Default::default()).await.map_err(es)?;
     let (tx, _) = broadcast::channel(8);
-    let run = Run { rd, session, mons, cur: AtomicUsize::new(0), fd, frames: tx, last: Arc::new(std::sync::Mutex::new(vec![None; n_mons])), pipes: Mutex::new(Vec::new()), params: std::sync::Mutex::new((maxw, fps, quality)), view: std::sync::Mutex::new(None) };
+    let run = Run { rd, session, mons, cur: AtomicUsize::new(0), fd, frames: tx, last: Arc::new(std::sync::Mutex::new(vec![None; n_mons])), pipes: Mutex::new(Vec::new()), dead: Arc::new(AtomicBool::new(false)), params: std::sync::Mutex::new((maxw, fps, quality)), view: std::sync::Mutex::new(None) };
     // wait for the first picture so the caller knows it works
     let mut probe = run.frames.subscribe();
     let first = if run.mons.len() > 1 { None } else { Some(0) };
-    run.set_view(first, None).await?;
-    tokio::time::timeout(Duration::from_secs(15), async {
-        loop {
-            match probe.recv().await {
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => return Ok(()),
-                Err(_) => return Err(()),
+    let ready = async {
+        run.set_view(first, None).await?;
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                match probe.recv().await {
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => return Ok(()),
+                    Err(_) => return Err(()),
+                }
             }
-        }
-    })
-    .await
-    .map_err(|_| "The screen did not produce a picture (is GStreamer's PipeWire plugin installed?)".to_string())?
-    .map_err(|_| "The screen capture stopped".to_string())?;
+        })
+        .await
+        .map_err(|_| "The screen did not produce a picture (is GStreamer's PipeWire plugin installed?)".to_string())?
+        .map_err(|_| "The screen capture stopped".to_string())
+    };
+    if let Err(e) = ready.await {
+        run.stop_pipes().await;
+        let _ = run.session.close().await;
+        return Err(e);
+    }
     Ok(run)
 }
 
@@ -194,13 +240,19 @@ fn jpeg_size(b: &[u8]) -> Option<(u16, u16)> {
 
 impl Run {
     async fn stop_pipes(&self) {
-        for (mut c, r) in self.pipes.lock().await.drain(..) {
-            r.abort();
-            let _ = c.start_kill();
+        for mut p in self.pipes.lock().await.drain(..) {
+            p.stopping.store(true, Ordering::SeqCst);
+            p.reader.abort();
+            let _ = p.child.start_kill();
         }
     }
 
-    fn spawn_pipe(&self, idx: usize, out_w: u32, fps: u32, quality: u32) -> Result<(Child, JoinHandle<()>), String> {
+    /// True once the capture ended by itself; it has to be started again.
+    pub fn is_dead(&self) -> bool {
+        self.dead.load(Ordering::SeqCst)
+    }
+
+    fn spawn_pipe(&self, idx: usize, out_w: u32, fps: u32, quality: u32) -> Result<Pipe, String> {
         let m = &self.mons[idx];
         let out_w = out_w.min(m.w).max(160) & !1;
         let out_h = (((out_w as f64) * (m.h as f64) / (m.w as f64)).round() as u32).max(2) & !1;
@@ -228,6 +280,8 @@ impl Run {
         let mut out = child.stdout.take().ok_or("no output from the capture pipeline")?;
         let tx = self.frames.clone();
         let last = self.last.clone();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let (stop2, dead) = (stopping.clone(), self.dead.clone());
         let reader = tokio::spawn(async move {
             let mut acc: Vec<u8> = Vec::with_capacity(1 << 20);
             let mut buf = vec![0u8; 256 * 1024];
@@ -252,8 +306,11 @@ impl Run {
                     acc.clear();
                 }
             }
+            if !stop2.load(Ordering::SeqCst) {
+                dead.store(true, Ordering::SeqCst); // it ended without us stopping it
+            }
         });
-        Ok((child, reader))
+        Ok(Pipe { child, reader, stopping })
     }
 
     /// `None` shows every monitor small (an overview); `Some(i)` shows monitor i at full quality.
@@ -264,9 +321,10 @@ impl Run {
             }
         }
         let mut pipes = self.pipes.lock().await;
-        for (mut c, r) in pipes.drain(..) {
-            r.abort();
-            let _ = c.start_kill();
+        for mut p in pipes.drain(..) {
+            p.stopping.store(true, Ordering::SeqCst);
+            p.reader.abort();
+            let _ = p.child.start_kill();
         }
         self.last.lock().unwrap().iter_mut().for_each(|s| *s = None);
         if let Some(p) = params {

@@ -11,6 +11,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import java.io.File
+import java.io.FileOutputStream
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -49,31 +52,53 @@ class MainActivity : TauriActivity() {
     private var saveUri: Uri? = null
     private var saveName = ""
 
+    private var saveFile: File? = null
+
     // Files from a machine are written into Downloads/Fleet, in pieces.
     @JavascriptInterface
     fun saveBegin(name: String): Boolean {
       return try {
-        val v = ContentValues().apply {
-          put(MediaStore.Downloads.DISPLAY_NAME, name)
-          put(MediaStore.Downloads.RELATIVE_PATH, "Download/Fleet")
-          put(MediaStore.Downloads.IS_PENDING, 1)
+        try { saveOut?.close() } catch (e: Exception) {}
+        saveOut = null; saveUri = null; saveFile = null
+        val safe = name.replace('/', '_').replace('\\', '_').replace("\u0000", "").ifEmpty { "download" }
+        saveName = safe
+        if (Build.VERSION.SDK_INT >= 29) {
+          val v = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, safe)
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Fleet")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+          }
+          val uri = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return false
+          saveUri = uri
+          saveOut = c.contentResolver.openOutputStream(uri)
+        } else {
+          // Android 9 and older have no shared Downloads collection an app may write to without asking for
+          // storage access, so the file goes into Fleet's own Download folder (visible in a file manager).
+          val dir = File(c.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: c.filesDir, "Fleet")
+          dir.mkdirs()
+          val f = File(dir, safe)
+          saveFile = f
+          saveOut = FileOutputStream(f)
         }
-        val uri = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return false
-        saveUri = uri; saveName = name
-        saveOut = c.contentResolver.openOutputStream(uri)
         saveOut != null
-      } catch (e: Exception) { false }
+      } catch (e: Throwable) { false }
     }
 
     @JavascriptInterface
     fun saveChunk(b64: String): Boolean {
-      return try { saveOut?.write(Base64.decode(b64, Base64.DEFAULT)); saveOut != null } catch (e: Exception) { false }
+      return try { saveOut?.write(Base64.decode(b64, Base64.DEFAULT)); saveOut != null } catch (e: Throwable) { false }
     }
 
     @JavascriptInterface
     fun saveEnd(ok: Boolean): String {
       try { saveOut?.close() } catch (e: Exception) {}
       saveOut = null
+      val f = saveFile
+      if (f != null) {
+        saveFile = null
+        if (!ok) { try { f.delete() } catch (e: Exception) {}; return "" }
+        return f.absolutePath
+      }
       val u = saveUri ?: return ""
       try {
         if (ok) {
@@ -101,8 +126,11 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun openNotifSettings() {
-      val i = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      c.startActivity(i)
+      try {
+        c.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      } catch (e: Exception) {
+        try { c.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (x: Exception) {}
+      }
     }
 
     @JavascriptInterface
@@ -123,7 +151,11 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
-    fun linkStop() { c.startService(Intent(c, LinkService::class.java).setAction("stop")) }
+    fun linkStop() {
+      // only if it is running: starting a service just to stop it is not allowed while the app is in the background
+      if (!LinkService.active) return
+      try { c.stopService(Intent(c, LinkService::class.java)) } catch (e: Exception) {}
+    }
 
     @JavascriptInterface
     fun filesPath(): String = c.filesDir.absolutePath

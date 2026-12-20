@@ -1,6 +1,6 @@
 [package]
 name = "fleet-agent"
-version = "0.3.0"
+version = "1.0.0"
 edition = "2021"
 description = "Fleet Agent: the service that lets the Fleet app see and control this machine"
 
@@ -13,7 +13,7 @@ base64 = "0.22"
 getrandom = "0.2"
 libc = "0.2"
 qrcode = { version = "0.14", default-features = false }
-fleet-proto = { path = "../fleet-proto", features = ["tls"] }
+fleet-proto = { path = "../fleet-proto" }
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "remote_desktop", "screencast"] }
 
@@ -25,5 +25,3 @@ panic = "abort"
 
 [workspace]
 
-[dev-dependencies]
-fleet-proto = { path = "../fleet-proto", features = ["tls"] }

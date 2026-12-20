@@ -214,7 +214,7 @@ pub async fn procs() -> R {
             json!({"pid": pid, "name": name, "cpu": cpu, "rss": rss, "user": names.get(uid).cloned().unwrap_or_else(|| uid.to_string()), "mine": *uid == unsafe { libc::getuid() }})
         })
         .collect();
-    v.sort_by(|x, y| y["cpu"].as_f64().partial_cmp(&x["cpu"].as_f64()).unwrap().then(y["rss"].as_u64().cmp(&x["rss"].as_u64())));
+    v.sort_by(|x, y| y["cpu"].as_f64().partial_cmp(&x["cpu"].as_f64()).unwrap_or(std::cmp::Ordering::Equal).then(y["rss"].as_u64().cmp(&x["rss"].as_u64())));
     v.truncate(25);
     Ok(Value::Array(v))
 }
@@ -257,6 +257,10 @@ pub fn fs_read(p: &Value) -> R {
     let path = expand(p["path"].as_str().ok_or("path missing")?);
     let off = p["offset"].as_u64().unwrap_or(0);
     let len = p["len"].as_u64().unwrap_or(256 * 1024).min(1024 * 1024) as usize;
+    // only ordinary files: opening a pipe or a device would hang or never end
+    if !std::fs::metadata(&path).map_err(e)?.is_file() {
+        return Err("That is not an ordinary file, so it cannot be downloaded".into());
+    }
     let mut f = std::fs::File::open(&path).map_err(e)?;
     let size = f.metadata().map_err(e)?.len();
     f.seek(SeekFrom::Start(off)).map_err(e)?;

@@ -3,6 +3,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0a0b0e">
+<title>Fleet</title>
 <link rel="stylesheet" href="xterm.css">
 <link rel="stylesheet" href="app.css">
 <script src="xterm.js"></script>
@@ -18,7 +20,6 @@
       <button id="linkbtn" class="ib" aria-label="Phone and computer"></button>
     </div>
   </header>
-  <div id="phonecard" hidden></div>
   <div id="tabs" role="tablist">
     <button role="tab" data-g="pc"><span class="lbl">Computers</span><span class="n"></span></button>
     <button role="tab" data-g="server"><span class="lbl">Servers</span><span class="n"></span></button>
@@ -29,7 +30,6 @@
     <h2 id="etitle"></h2>
     <p id="etext"></p>
     <button id="ecta" class="btn pri"></button>
-    <button id="emanual" class="btn ghost">Enter details by hand</button>
   </div>
   <button id="add" class="fab" aria-label="Add machine"></button>
 </div>
@@ -57,7 +57,7 @@
     </div>
     <p class="note">Leave the password empty and Fleet asks for it when you connect.</p>
 
-    <button type="button" id="e-more" class="set-link fold"><span>More options</span><small>Wake, remote link, Fleet Agent</small></button>
+    <button type="button" id="e-more" class="set-link fold"><span>More options</span><small>Wake, remote link, Fleet Agent, Tailscale</small></button>
     <div id="adv" hidden>
     <div class="sec">Remote desktop</div>
     <div class="grp">
@@ -77,10 +77,8 @@
       <label class="f"><span>Port</span><input name="agentPort" inputmode="numeric" placeholder="47801"></label>
       <label class="f"><span>Pairing key</span><input name="agentKey" type="password" placeholder="Scan the QR code"></label>
       <label class="f"><span>Tailscale address</span><input name="tsHost" placeholder="100.x.y.z (optional)" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
-      <label class="f"><span>Away from home</span><select name="remote"><option value="">Cloudflare and Tailscale</option><option value="cloudflare">Cloudflare only</option><option value="tailscale">Tailscale only</option></select></label>
-      <label class="f"><span>Tunnel address</span><input name="agentHost" placeholder="fleet.example.com (optional)" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     </div>
-    <p class="note">The agent gives you the screen, power, sound, files and more. Run fleet-qr on the machine and scan its code. A tunnel address lets you reach it from outside your home network.</p>
+    <p class="note">The agent gives you the screen, power, sound, files and more. Run fleet-qr on the machine and scan its code. With a Tailscale address you can reach it away from home, as long as Tailscale is on, on both devices.</p>
     </div>
     <button type="button" id="e-delete" class="btn danger">Delete machine</button>
   </form>
@@ -97,16 +95,6 @@
     <button data-k="pgup">PgUp</button><button data-k="pgdn">PgDn</button><button data-k="home">Home</button><button data-k="end">End</button>
     <button data-c="c">^C</button><button data-c="d">^D</button><button data-c="z">^Z</button>
     <button id="kbd">Keyboard</button>
-  </div>
-</div>
-
-<div id="welcome" hidden>
-  <div class="w-in">
-    <div class="w-ico"></div>
-    <h2 id="w-title">Select a machine</h2>
-    <p id="w-text">Pick a computer or server on the left to see it, control it and open its screen.</p>
-    <div class="w-btns"><button id="w-add" class="btn pri">Add a machine</button><button id="w-link" class="btn">Pair a phone</button></div>
-    <p class="w-hint">Ctrl+N new machine · Ctrl+, settings · right-click a machine for more</p>
   </div>
 </div>
 

@@ -25,32 +25,8 @@ struct Conn {
     next_ch: AtomicU32,
 }
 
-/// Loopback-only WebSocket door for the Cloudflare Tunnel (see tunnel.rs). Same handshake, same key.
-async fn serve_ws(key: Key) {
-    let l = match TcpListener::bind(("127.0.0.1", crate::tunnel::WS_PORT)).await {
-        Ok(l) => l,
-        Err(e) => return eprintln!("tunnel listener not started: {e}"),
-    };
-    loop {
-        let Ok((sock, _)) = l.accept().await else { continue };
-        tokio::spawn(async move {
-            match fleet_proto::accept_ws(sock, &key, Duration::from_secs(10)).await {
-                Ok((tx, rx)) => {
-                    eprintln!("paired app connected through the tunnel");
-                    handle(tx, rx).await;
-                    eprintln!("tunnel app disconnected");
-                }
-                Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
-            }
-        });
-    }
-}
-
 pub async fn serve(key: Key) -> std::io::Result<()> {
     let l = TcpListener::bind(("0.0.0.0", PORT)).await?;
-    tokio::spawn(serve_ws(key));
-    tokio::spawn(crate::tunnel::supervise());
-    tokio::spawn(crate::relay::supervise(key));
     eprintln!("fleet-agent {} listening on port {PORT}", env!("CARGO_PKG_VERSION"));
     loop {
         let (sock, peer) = l.accept().await?;
@@ -67,7 +43,7 @@ pub async fn serve(key: Key) -> std::io::Result<()> {
     }
 }
 
-pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
+async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
     let (ctl_tx, mut ctl_rx) = mpsc::unbounded_channel::<Ctl>();
     let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), chans: Default::default(), next_ch: AtomicU32::new(1) });
 
@@ -120,8 +96,8 @@ pub async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) 
         }
     }
     conn.chans.lock().unwrap().clear();
-    if conn.run.lock().await.take().is_some() {
-        screen::release().await;
+    if let Some(run) = conn.run.lock().await.take() {
+        screen::release(&run).await;
     }
     writer.abort();
 }
@@ -159,6 +135,13 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
 
         "screen.start" => {
             let mut g = conn.run.lock().await;
+            // the capture ended on the machine (sharing was stopped there, or its picture pipeline died): start over
+            if g.as_ref().map(|r| r.is_dead()).unwrap_or(false) {
+                if let Some(old) = g.take() {
+                    let _ = conn.ctl.send(Ctl::Frames(None));
+                    screen::release(&old).await;
+                }
+            }
             if g.is_none() {
                 let (w, f, q) = screen_opts(p);
                 let run = screen::acquire(w, f, q).await?;
@@ -182,9 +165,9 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
             Ok(json!(true))
         }
         "screen.stop" => {
-            if conn.run.lock().await.take().is_some() {
+            if let Some(run) = conn.run.lock().await.take() {
                 let _ = conn.ctl.send(Ctl::Frames(None));
-                screen::release().await;
+                screen::release(&run).await;
             }
             Ok(json!(true))
         }
@@ -217,7 +200,7 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
 }
 
 /// Opens a connection to a port on this machine (normally sshd) and relays it to the app, so the terminal
-/// works through the same encrypted link as everything else, from anywhere.
+/// works through the same encrypted link as everything else.
 async fn tcp_open(p: &Value, conn: &Arc<Conn>) -> Result<Value, String> {
     let port = p["port"].as_u64().filter(|&x| x > 0 && x < 65536).ok_or("port missing")? as u16;
     if conn.chans.lock().unwrap().len() >= 16 {

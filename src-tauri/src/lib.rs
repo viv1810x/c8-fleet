@@ -39,10 +39,7 @@ struct Device {
     status_port: u16,
     agent_port: u16,
     agent_key: String,
-    agent_host: String,
-    agent_relay: String,
     ts_host: String,
-    remote: String,
 }
 
 struct AppState {
@@ -60,7 +57,8 @@ impl AppState {
     }
     fn write(&self, list: &[Device]) -> Result<(), String> {
         let s = serde_json::to_string(list).map_err(|e| e.to_string())?;
-        std::fs::write(&self.file, s).map_err(|e| e.to_string())
+        // the list can hold passwords and keys: only this user may read it
+        link::write_private(&self.file, &s).map_err(|e| e.to_string())
     }
 }
 
@@ -95,7 +93,7 @@ pub fn merge_devices(app: &AppHandle, incoming: Vec<serde_json::Value>) -> (usiz
                     x.agent_port = d.agent_port;
                     ch = true;
                 }
-                for (dst, src) in [(&mut x.agent_host, d.agent_host), (&mut x.agent_relay, d.agent_relay), (&mut x.ts_host, d.ts_host), (&mut x.mac, d.mac)] {
+                for (dst, src) in [(&mut x.ts_host, d.ts_host), (&mut x.mac, d.mac)] {
                     if dst.is_empty() && !src.is_empty() {
                         *dst = src;
                         ch = true;
@@ -260,7 +258,7 @@ async fn run_ssh(
     });
     let port = if dev.ssh_port == 0 { 22 } else { dev.ssh_port };
     // Straight to the machine when it is reachable. If not, and it runs Fleet Agent, through the agent's
-    // encrypted link (home network, Tailscale, tunnel or relay: whichever works), so the terminal works from anywhere.
+    // encrypted link (home network or Tailscale, whichever works).
     let has_agent = !dev.agent_key.is_empty();
     let connect = async {
         let wait = Duration::from_millis(if has_agent { 2500 } else { 10_000 });
@@ -402,6 +400,11 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+            }
             let shared: link::Link = Arc::new(link::Shared::new(dir.clone()));
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {

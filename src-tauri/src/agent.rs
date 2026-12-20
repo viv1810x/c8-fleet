@@ -1,7 +1,7 @@
 //! The app's side of Fleet Agent: one encrypted connection per machine, request/response calls,
 //! and a stream of screen frames that is forwarded to the web UI.
 use crate::AppState;
-use fleet_proto::{connect, connect_relay, connect_ws, key_from_string, Msg, Sender, PORT};
+use fleet_proto::{connect, key_from_string, Msg, Sender, PORT};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -79,56 +79,19 @@ async fn conn_for(app: &AppHandle, st: &AppState, ag: &Agents, id: &str) -> Resu
     let dev = st.read().into_iter().find(|d| d.id == id).ok_or("Unknown machine")?;
     let key = key_from_string(&dev.agent_key).ok_or("This machine is not paired with Fleet Agent yet. Scan its QR code (run fleet-qr on it).")?;
     let port = if dev.agent_port == 0 { PORT } else { dev.agent_port };
-    // 1) On the home network the direct connection wins and answers at once.
-    // 2) Away from home it fails fast, then your own tunnel is tried (if you set one up).
-    // 3) Then the built-in Fleet relay, which needs no setup.
-    let host = dev.agent_host.trim().trim_start_matches("https://").trim_start_matches("wss://").trim_end_matches('/').to_string();
-    let relay = Some(dev.agent_relay.trim().to_string()).filter(|r| !r.is_empty()).or_else(fleet_proto::default_relay);
-    // "Away from home" choice per machine: both (default), Cloudflare only, or Tailscale only.
-    let pref = dev.remote.as_str();
-    let ts = Some(dev.ts_host.trim().to_string()).filter(|t| !t.is_empty() && pref != "cloudflare");
-    let (host, relay) = if pref == "tailscale" { (String::new(), None) } else { (host, relay) };
-    // On the same Wi-Fi as the machine only the direct connection is used, so nothing goes through a tunnel or the relay.
+    // At home the direct connection answers at once. Away from home it fails fast and the machine's Tailscale
+    // address is tried (if it has one). Nothing ever goes through a server in between.
+    let ts = Some(dev.ts_host.trim().to_string()).filter(|t| !t.is_empty() && *t != dev.host.trim());
     let at_home = same_network(dev.host.trim());
-    let remote = (!host.is_empty() || relay.is_some() || ts.is_some()) && !at_home;
-    let lan = connect((dev.host.as_str(), port), &key, Duration::from_millis(if at_home { 8000 } else if remote { 2500 } else { 6000 })).await;
-    let (tx, mut rx, route) = match lan {
-        Ok((t, r)) => (t, r, "lan"),
-        Err(lan_err) => {
-            let wrong_key = lan_err.to_string().contains("pairing key");
-            if !remote || wrong_key {
-                return Err(format!("AGENT:{lan_err}"));
-            }
-            let mut last = lan_err.to_string();
-            let mut got = None;
-            if let Some(t) = &ts {
-                match connect((t.as_str(), port), &key, Duration::from_secs(4)).await {
-                    Ok((tx, rx)) => got = Some((tx, rx, "tailscale")),
-                    Err(e) => last = format!("Could not reach it over Tailscale ({e}). Is Tailscale on, on both devices?"),
-                }
-            }
-            if got.is_none() && !host.is_empty() {
-                match connect_ws(&format!("wss://{host}"), &key, Duration::from_secs(12)).await {
-                    Ok((t, r)) => got = Some((t, r, "tunnel")),
-                    Err(e) => last = format!("Could not reach it through the tunnel ({e})"),
-                }
-            }
-            if got.is_none() {
-                if let Some(url) = &relay {
-                    match connect_relay(url, &key, Duration::from_secs(15)).await {
-                        Ok((t, r)) => got = Some((t, r, "relay")),
-                        Err(e) => {
-                            let m = e.to_string();
-                            last = if m.contains("1013") || m.contains("offline") || m.contains("handshake") { "It looks offline, or its Fleet Agent is not connected to the relay".to_string() } else { format!("Could not reach it through the relay ({m})") };
-                        }
-                    }
-                }
-            }
-            match got {
-                Some(g) => g,
-                None => return Err(format!("AGENT:{last}")),
-            }
-        }
+    let lan = connect((dev.host.trim(), port), &key, Duration::from_millis(if at_home { 8000 } else if ts.is_some() { 2500 } else { 6000 })).await;
+    let (tx, mut rx, route) = match (lan, ts) {
+        (Ok((t, r)), _) => (t, r, "lan"),
+        (Err(e), Some(t)) if !e.to_string().contains("pairing key") => match connect((t.as_str(), port), &key, Duration::from_secs(5)).await {
+            Ok((tx, rx)) => (tx, rx, "tailscale"),
+            Err(e2) if e2.to_string().contains("pairing key") => return Err(format!("AGENT:{e2}")),
+            Err(e2) => return Err(format!("AGENT:Could not reach it at home ({e}) or over Tailscale ({e2}). Away from home, turn Tailscale on, on both devices.")),
+        },
+        (Err(e), _) => return Err(format!("AGENT:{e}")),
     };
     let c = Arc::new(Conn { tx: AMutex::new(tx), pending: Mutex::new(HashMap::new()), next: AtomicU32::new(1), dead: AtomicBool::new(false), route, chans: Mutex::new(ChanState::default()) });
     let c2 = c.clone();
@@ -264,7 +227,7 @@ pub fn save_chunk(name: String, data: String, first: bool) -> Result<String, Str
     Ok(path.to_string_lossy().to_string())
 }
 
-/// "lan", "tailscale", "tunnel" or "relay" for a live connection, "" if there is none.
+/// "lan" or "tailscale" for a live connection, "" if there is none.
 #[tauri::command]
 pub fn agent_route(ag: State<'_, Agents>, id: String) -> String {
     match ag.conns.lock().unwrap().get(&id) {
@@ -273,14 +236,14 @@ pub fn agent_route(ag: State<'_, Agents>, id: String) -> String {
     }
 }
 
-/// Is the machine reachable through its agent (directly or through the tunnel)?
+/// Is the machine reachable through its agent over Tailscale? (The direct check was already done.)
 #[tauri::command]
 pub async fn agent_ping(app: AppHandle, st: State<'_, AppState>, ag: State<'_, Agents>, id: String) -> Result<bool, String> {
     // Nothing to try beyond what the direct port check already did? Then don't bother.
     let live = ag.conns.lock().unwrap().get(&id).map(|c| !c.dead.load(Ordering::Relaxed)).unwrap_or(false);
     if !live {
         let d = st.read().into_iter().find(|d| d.id == id);
-        let remote = d.map(|d| !d.ts_host.trim().is_empty() || (d.remote != "tailscale" && (!d.agent_host.trim().is_empty() || !d.agent_relay.trim().is_empty() || fleet_proto::default_relay().is_some()))).unwrap_or(false);
+        let remote = d.map(|d| !d.ts_host.trim().is_empty() && d.ts_host.trim() != d.host.trim()).unwrap_or(false);
         if !remote {
             return Ok(false);
         }
@@ -293,7 +256,7 @@ pub async fn agent_ping(app: AppHandle, st: State<'_, AppState>, ag: State<'_, A
 }
 
 /// A byte stream to a port on the machine (normally its SSH server), carried over the agent connection, so the
-/// terminal works from anywhere the agent does. Hands back one end of an in-memory pipe for the SSH client to use.
+/// terminal works wherever the agent can be reached. Hands back one end of an in-memory pipe for the SSH client to use.
 pub async fn open_stream(app: &AppHandle, id: &str, port: u16) -> Result<tokio::io::DuplexStream, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let st = app.state::<AppState>();

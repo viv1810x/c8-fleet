@@ -34,24 +34,35 @@ import java.net.Socket
 
 /**
  * Keeps this phone connected to the paired computer in the background. The computer can then see the battery and what
- * is playing, and can press play / next / volume or make the phone ring. The app's Rust side holds the encrypted link;
+ * is playing, show this phone's notifications (if that is turned on), and can press play / next / volume or make the
+ * phone ring. The app's Rust side holds the encrypted link;
  * this service talks to it over a private loopback socket, proving who it is with a token only this app can read.
  */
 class LinkService : Service() {
   companion object {
     @Volatile var active = false
+    @Volatile private var instance: LinkService? = null
     private const val CHANNEL = "fleet_link"
     private const val PORT = 47805
+
+    /** Sends something to the computer over the encrypted link, if the link is up. Safe from any thread. */
+    fun post(name: String, d: JSONObject): Boolean {
+      val s = instance ?: return false
+      val h = s.h ?: return false
+      if (s.out == null) return false
+      return h.post { s.event(name, d) }
+    }
   }
 
   private var thread: HandlerThread? = null
-  private var h: Handler? = null
+  @Volatile private var h: Handler? = null
   private val main = Handler(Looper.getMainLooper())
-  private var sock: Socket? = null
-  private var out: DataOutputStream? = null
+  @Volatile private var sock: Socket? = null
+  @Volatile private var out: DataOutputStream? = null
   @Volatile private var stopped = false
   private var ring: Ringtone? = null
   private var lastState = ""
+  private val ticker = Runnable { tick() }
 
   override fun onBind(i: Intent?): IBinder? = null
 
@@ -61,9 +72,12 @@ class LinkService : Service() {
     startFg()
     if (active) return START_STICKY
     active = true
+    instance = this
+    // two threads: one waits on the socket for the computer's requests, the other (a looper) sends the phone's
+    // state every few seconds. They must be separate, or the waiting one would hold up the timer for ever.
     thread = HandlerThread("fleet-link").also { it.start() }
     h = Handler(thread!!.looper)
-    h!!.post { connectLoop() }
+    Thread({ connectLoop() }, "fleet-link-io").start()
     return START_STICKY
   }
 
@@ -75,7 +89,7 @@ class LinkService : Service() {
     val n = Notification.Builder(this, CHANNEL)
       .setContentTitle("Fleet is connected to your computer")
       .setContentText("It can control music and volume, and find this phone")
-      .setSmallIcon(applicationInfo.icon)
+      .setSmallIcon(R.drawable.ic_stat_fleet)
       .setOngoing(true)
       .setContentIntent(open)
       .addAction(Notification.Action.Builder(null, "Turn off", stop).build())
@@ -99,12 +113,12 @@ class LinkService : Service() {
       if (s == null) { SystemClock.sleep(1500); continue }
       sock = s
       out = DataOutputStream(s.getOutputStream().buffered(1 shl 14))
-      lastState = ""
-      tick()
+      h?.post { lastState = ""; tick() }
       readCommands(DataInputStream(s.getInputStream().buffered()))
+      out = null
       h?.removeCallbacksAndMessages(null)
       try { s.close() } catch (e: Exception) {}
-      sock = null; out = null
+      sock = null
       SystemClock.sleep(1000)
     }
   }
@@ -134,6 +148,7 @@ class LinkService : Service() {
   // every few seconds (and only when something changed): battery, volume, what is playing
   private fun tick() {
     if (stopped || out == null) return
+    h?.removeCallbacks(ticker) // never more than one timer running
     try {
       val bm = getSystemService(BatteryManager::class.java)
       val am = getSystemService(AudioManager::class.java)
@@ -148,7 +163,7 @@ class LinkService : Service() {
       val s = st.toString()
       if (s != lastState) { lastState = s; event("state", st) } else event("ping", JSONObject())
     } catch (e: Exception) { Log.e("FleetLink", "tick", e) }
-    h?.postDelayed({ tick() }, 3000)
+    h?.postDelayed(ticker, 3000)
   }
 
   private fun readCommands(inp: DataInputStream) {
@@ -157,7 +172,7 @@ class LinkService : Service() {
         val n = inp.readInt()
         if (n <= 0 || n > 1 shl 20) break
         val b = ByteArray(n); inp.readFully(b)
-        val j = JSONObject(String(b))
+        val j = try { JSONObject(String(b)) } catch (e: Exception) { continue }
         main.post { act(j.optString("m"), j.optJSONObject("p") ?: JSONObject()) }
       }
     } catch (e: Exception) {}
@@ -215,6 +230,8 @@ class LinkService : Service() {
   override fun onDestroy() {
     stopped = true
     active = false
+    if (instance === this) instance = null
+    h?.removeCallbacksAndMessages(null)
     stopRing()
     try { sock?.close() } catch (e: Exception) {}
     thread?.quitSafely()

@@ -1,9 +1,15 @@
-//! Pairing between the phone app and the desktop app.
+//! Pairing between the phone app and the computer app.
+//!
+//! The computer runs a small HTTP server on the home network. Nothing readable travels through it: every request is
+//! one encrypted question and answer (see `fleet_proto::ask`). Pairing is keyed with the 6-digit code shown on the
+//! computer, so the code itself is never sent; everything after that is keyed with the secret made while pairing.
+use fleet_proto::{code_key, key_from_string, key_to_string, phone_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    io::Read,
+    path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
     time::Duration,
@@ -11,16 +17,17 @@ use std::{
 use tauri::State;
 
 pub const PORT: u16 = 47800;
+const MAX_BODY: u64 = 256 * 1024;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Phone {
-    pub token: String,
+    pub token: String, // names this phone inside the computer app; never sent anywhere after pairing
     pub name: String,
     pub ip: String,
     #[serde(default)]
     pub adb: String, // unused; kept so older phones.json files still load
-    pub key: String, // encryption key for this phone's screen-sharing link
+    pub key: String, // the secret this phone and the computer share
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -31,7 +38,7 @@ pub struct Desktop {
     pub hosts: Vec<String>, // every address the computer showed (LAN, Tailscale…), tried in order
     pub port: u16,
     pub token: String,
-    pub key: String, // encryption key for the screen-sharing link, given when pairing
+    pub key: String, // the secret this phone and the computer share, made when pairing
 }
 
 pub struct Shared {
@@ -43,13 +50,47 @@ pub struct Shared {
 
 pub type Link = Arc<Shared>;
 
+/// Writes a file only this user can read (it may hold passwords or keys), replacing the old one in one step so a
+/// crash never leaves half a file.
+pub fn write_private(path: &Path, data: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("tmp");
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(&tmp)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    f.write_all(data.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)
+}
+
+fn rand_bytes<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    for c in b.chunks_mut(16) {
+        let u = uuid::Uuid::new_v4();
+        c.copy_from_slice(&u.as_bytes()[..c.len()]);
+    }
+    b
+}
 fn rand_code() -> String {
-    let b = uuid::Uuid::new_v4();
-    let n = u32::from_le_bytes([b.as_bytes()[0], b.as_bytes()[1], b.as_bytes()[2], b.as_bytes()[3]]) % 1_000_000;
-    format!("{n:06}")
+    let b: [u8; 4] = rand_bytes();
+    format!("{:06}", u32::from_le_bytes(b) % 1_000_000)
 }
 fn rand_token() -> String {
     uuid::Uuid::new_v4().simple().to_string() + &uuid::Uuid::new_v4().simple().to_string()
+}
+fn host_name() -> String {
+    std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).or_else(|| std::env::var("HOSTNAME").ok()).unwrap_or_else(|| "Computer".into())
 }
 
 impl Shared {
@@ -61,15 +102,20 @@ impl Shared {
         Shared { dir, code: Mutex::new((rand_code(), 0)), phones: Mutex::new(phones), queue: Mutex::new(HashMap::new()) }
     }
     fn save_phones(&self) {
-        let p = self.phones.lock().unwrap();
-        let _ = std::fs::write(self.dir.join("phones.json"), serde_json::to_string(&*p).unwrap_or_default());
+        let s = serde_json::to_string(&*self.phones.lock().unwrap()).unwrap_or_default();
+        let _ = write_private(&self.dir.join("phones.json"), &s);
+    }
+    fn forget(&self, token: &str) {
+        self.phones.lock().unwrap().retain(|p| p.token != token);
+        self.queue.lock().unwrap().remove(token);
+        self.save_phones();
     }
     fn devices_public(&self) -> Value {
         let list: Vec<Value> = std::fs::read_to_string(self.dir.join("devices.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        // never send passwords, keys or host keys of the other machines over the link
+        // passwords, SSH keys and host keys of the other machines never leave this computer
         let mut out: Vec<Value> = list
             .into_iter()
             .map(|mut d| {
@@ -89,21 +135,23 @@ impl Shared {
     }
 }
 
-// ---------- desktop: the little server the phone talks to ----------
-
-fn bearer(req: &tiny_http::Request) -> String {
-    req.headers()
-        .iter()
-        .find(|h| h.field.equiv("Authorization"))
-        .map(|h| h.value.as_str().trim_start_matches("Bearer ").to_string())
-        .unwrap_or_default()
-}
+// ---------- computer: the little server the phone talks to ----------
 
 fn reply(req: tiny_http::Request, status: u16, body: Value) {
     let r = tiny_http::Response::from_string(body.to_string())
         .with_status_code(status)
         .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap());
     let _ = req.respond(r);
+}
+
+fn reply_sealed(req: tiny_http::Request, a: fleet_proto::Answering, body: Value) {
+    match a.seal(body.to_string().as_bytes()) {
+        Ok(b) => {
+            let r = tiny_http::Response::from_data(b).with_header(tiny_http::Header::from_bytes("Content-Type", "application/octet-stream").unwrap());
+            let _ = req.respond(r);
+        }
+        Err(_) => reply(req, 500, json!({"error": "Could not answer"})),
+    }
 }
 
 pub fn serve(sh: Link) {
@@ -115,83 +163,102 @@ pub fn serve(sh: Link) {
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or("").to_string();
         let query = url.split_once('?').map(|x| x.1.to_string()).unwrap_or_default();
-        let method = req.method().as_str().to_string();
-        let mut body = String::new();
-        let _ = std::io::Read::read_to_string(&mut req.as_reader(), &mut body);
-        let j: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        let mut body = Vec::new();
+        let _ = req.as_reader().take(MAX_BODY).read_to_end(&mut body);
+        if req.method().as_str() != "POST" {
+            reply(req, 404, json!({"error": "?"}));
+            continue;
+        }
+        match path.as_str() {
+            "/pair" => pair(&sh, req, &body),
+            "/x" => exchange(&sh, req, &query, &body),
+            _ => reply(req, 404, json!({"error": "?"})),
+        }
+    }
+}
 
-        if method == "POST" && path == "/pair" {
-            let mut c = sh.code.lock().unwrap();
-            let given = j["code"].as_str().unwrap_or("");
+/// A phone pairs: its request only decrypts with the code on this computer's screen.
+fn pair(sh: &Shared, req: tiny_http::Request, body: &[u8]) {
+    let mut c = sh.code.lock().unwrap();
+    match fleet_proto::answer(&code_key(&c.0), body) {
+        Err(_) => {
+            c.1 += 1;
             if c.1 >= 5 {
                 *c = (rand_code(), 0); // too many wrong guesses: the code on screen changes
                 drop(c);
                 reply(req, 429, json!({"error": "Too many tries. A new code is on the computer."}));
-            } else if given.is_empty() || given != c.0 {
-                c.1 += 1;
+            } else {
                 drop(c);
                 reply(req, 403, json!({"error": "Wrong code"}));
-            } else {
-                *c = (rand_code(), 0); // single use
-                drop(c);
-                let mut kb = [0u8; 32];
-                kb[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-                kb[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-                let pkey = fleet_proto::key_to_string(&kb);
-                let mut pname: String = j["name"].as_str().unwrap_or("Phone").chars().take(40).collect();
-                if pname.trim().is_empty() {
-                    pname = "Phone".into();
-                }
-                let phone = Phone { token: rand_token(), name: pname, ip: j["ip"].as_str().unwrap_or("").to_string(), adb: String::new(), key: pkey.clone() };
-                let token = phone.token.clone();
-                sh.phones.lock().unwrap().push(phone);
-                sh.save_phones();
-                let name = std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| std::env::var("HOSTNAME").unwrap_or_else(|_| "Computer".into()));
-                reply(req, 200, json!({"token": token, "name": name, "key": pkey}));
-            }
-            continue;
-        }
-
-        let tok = bearer(&req);
-        let known = sh.phones.lock().unwrap().iter().any(|p| p.token == tok);
-        if !known {
-            reply(req, 401, json!({"error": "Not paired"}));
-            continue;
-        }
-        if let Some(ip) = query.split('&').find_map(|kv| kv.strip_prefix("ip=")) {
-            let mut ph = sh.phones.lock().unwrap();
-            if let Some(p) = ph.iter_mut().find(|p| p.token == tok) {
-                if p.ip != ip {
-                    p.ip = ip.to_string();
-                    drop(ph);
-                    sh.save_phones();
-                }
             }
         }
-        match (method.as_str(), path.as_str()) {
-            ("GET", "/devices") => reply(req, 200, sh.devices_public()),
-            ("POST", "/notify") => {
-                let app = j["app"].as_str().unwrap_or("Phone");
-                let title = j["title"].as_str().unwrap_or("");
-                let text: String = j["text"].as_str().unwrap_or("").chars().take(400).collect();
-                let head: String = format!("{app}: {title}").chars().take(120).collect();
-                let _ = Command::new("notify-send").args(["-a", "Fleet", "-i", "phone", "--", &head, &text]).spawn();
-                reply(req, 200, json!({"ok": true}));
+        Ok((q, answering)) => {
+            *c = (rand_code(), 0); // single use
+            drop(c);
+            let j: Value = serde_json::from_slice(&q).unwrap_or(Value::Null);
+            let key = key_to_string(&rand_bytes::<32>());
+            let mut name: String = j["name"].as_str().unwrap_or("Phone").chars().take(40).collect();
+            if name.trim().is_empty() {
+                name = "Phone".into();
             }
-            ("GET", "/inbox") => {
-                let msgs = sh.queue.lock().unwrap().remove(&tok).unwrap_or_default();
-                reply(req, 200, json!(msgs));
-            }
-            ("POST", "/unpair") => {
-                sh.phones.lock().unwrap().retain(|p| p.token != tok);
-                sh.queue.lock().unwrap().remove(&tok);
-                sh.save_phones();
-                crate::share::drop_session(&tok);
-                reply(req, 200, json!({"ok": true}));
-            }
-            _ => reply(req, 404, json!({"error": "?"})),
+            let phone = Phone { token: rand_token(), name, ip: j["ip"].as_str().unwrap_or("").chars().take(64).collect(), adb: String::new(), key: key.clone() };
+            let token = phone.token.clone();
+            sh.phones.lock().unwrap().push(phone);
+            sh.save_phones();
+            reply_sealed(req, answering, json!({"token": token, "name": host_name(), "key": key}));
         }
     }
+}
+
+/// Everything a paired phone asks afterwards. `p` in the address says which phone (a hash of its key, not a secret);
+/// the request only decrypts with that phone's key.
+fn exchange(sh: &Shared, req: tiny_http::Request, query: &str, body: &[u8]) {
+    let id = query.split('&').find_map(|kv| kv.strip_prefix("p=")).unwrap_or("");
+    let found = sh.phones.lock().unwrap().iter().find_map(|p| key_from_string(&p.key).filter(|k| phone_id(k) == id).map(|k| (p.token.clone(), k)));
+    let Some((token, key)) = found else {
+        return reply(req, 401, json!({"error": "Not paired"}));
+    };
+    let Ok((q, answering)) = fleet_proto::answer(&key, body) else {
+        return reply(req, 400, json!({"error": "Unreadable request"}));
+    };
+    let j: Value = serde_json::from_slice(&q).unwrap_or(Value::Null);
+    if let Some(ip) = j["ip"].as_str().filter(|s| !s.is_empty() && s.len() <= 64) {
+        let mut ph = sh.phones.lock().unwrap();
+        if let Some(p) = ph.iter_mut().find(|p| p.token == token) {
+            if p.ip != ip {
+                p.ip = ip.to_string();
+                drop(ph);
+                sh.save_phones();
+            }
+        }
+    }
+    match j["op"].as_str().unwrap_or("") {
+        "devices" => reply_sealed(req, answering, sh.devices_public()),
+        "inbox" => {
+            let msgs = sh.queue.lock().unwrap().remove(&token).unwrap_or_default();
+            reply_sealed(req, answering, json!(msgs));
+        }
+        "unpair" => {
+            sh.forget(&token);
+            crate::share::drop_session(&token);
+            reply_sealed(req, answering, json!({"ok": true}));
+        }
+        _ => reply(req, 404, json!({"error": "?"})),
+    }
+}
+
+/// Shows a phone's notification on this computer (it arrives over the phone's encrypted link).
+pub fn show_notification(d: &Value) {
+    let clip = |s: &str, n: usize| -> String { s.chars().filter(|c| !c.is_control() || *c == '\n').take(n).collect() };
+    let app = clip(d["app"].as_str().unwrap_or("Phone"), 40);
+    let title = clip(d["title"].as_str().unwrap_or(""), 80);
+    let text = clip(d["text"].as_str().unwrap_or(""), 400);
+    let head = if title.is_empty() { app } else { format!("{app}: {title}") };
+    let _ = Command::new("notify-send").args(["-a", "Fleet", "-i", "phone", "--", &head, &text]).spawn().map(|mut c| {
+        std::thread::spawn(move || {
+            let _ = c.wait(); // collect it, so no finished process is left hanging around
+        })
+    });
 }
 
 pub fn local_ips() -> Vec<String> {
@@ -210,7 +277,6 @@ pub fn local_ips() -> Vec<String> {
     v
 }
 
-
 // ---------- this computer: the details the phone needs to add it ----------
 
 fn agent_candidates() -> Vec<String> {
@@ -225,7 +291,7 @@ fn agent_candidates() -> Vec<String> {
     v
 }
 
-/// The same link `fleet-qr` shows (address, SSH details, agent key, tunnel and relay), from the installed Fleet Agent.
+/// The same link `fleet-qr` shows (address, SSH details, agent key, Tailscale address), from the installed Fleet Agent.
 fn this_link() -> Option<String> {
     for c in agent_candidates() {
         if let Ok(o) = Command::new(&c).args(["qr", "--link"]).output() {
@@ -244,7 +310,7 @@ fn pdec(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 3 <= b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -269,7 +335,7 @@ fn link_device(link: &str) -> Option<Value> {
         "name": g("n"), "host": g("h"), "kind": if g("k").is_empty() { "Linux".to_string() } else { g("k") },
         "group": if g("g") == "server" { "server" } else { "pc" },
         "ssh": g("s") != "0", "sshPort": g("p").parse::<u16>().unwrap_or(22), "user": g("u"), "mac": g("m"),
-        "agentPort": g("ap").parse::<u16>().unwrap_or(0), "agentKey": g("ak"), "agentHost": g("th"), "agentRelay": g("rl"), "tsHost": g("ts"),
+        "agentPort": g("ap").parse::<u16>().unwrap_or(0), "agentKey": g("ak"), "tsHost": g("ts"),
         "self": true
     }))
 }
@@ -290,14 +356,13 @@ pub async fn this_computer(sh: State<'_, Link>) -> Result<Value, String> {
         let qr = qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::L)
             .map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(260, 260).quiet_zone(true).build())
             .unwrap_or_default();
-        let name = std::fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "This computer".into());
-        Ok(json!({ "qr": qr, "agent": agent, "name": name, "code": code, "ips": ips }))
+        Ok(json!({ "qr": qr, "agent": agent, "name": host_name(), "code": code, "ips": ips }))
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-// ---------- desktop commands ----------
+// ---------- computer commands ----------
 
 #[tauri::command]
 pub fn is_desktop() -> bool {
@@ -312,13 +377,9 @@ pub fn pairing_info(sh: State<Link>) -> Value {
     let qr = qrcode::QrCode::new(payload.as_bytes())
         .map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(220, 220).quiet_zone(true).build())
         .unwrap_or_default();
-    json!({
-        "code": code,
-        "port": PORT,
-        "qr": qr,
-        "ips": ips,
-        "phones": *sh.phones.lock().unwrap(),
-    })
+    // the web page never needs the phones' keys
+    let phones: Vec<Value> = sh.phones.lock().unwrap().iter().map(|p| json!({"token": p.token, "name": p.name, "ip": p.ip})).collect();
+    json!({ "code": code, "port": PORT, "qr": qr, "ips": ips, "phones": phones })
 }
 
 #[tauri::command]
@@ -331,15 +392,17 @@ pub fn new_code(sh: State<Link>) {
 #[tauri::command]
 pub async fn forget_phone(sh: State<'_, Link>, token: String) -> Result<(), String> {
     crate::share::tell_unpair(&token).await;
-    sh.phones.lock().unwrap().retain(|p| p.token != token);
-    sh.queue.lock().unwrap().remove(&token);
-    sh.save_phones();
+    sh.forget(&token);
     Ok(())
 }
 
 #[tauri::command]
 pub fn send_to_phone(sh: State<Link>, token: String, text: String) {
-    sh.queue.lock().unwrap().entry(token).or_default().push(text);
+    let mut q = sh.queue.lock().unwrap();
+    let list = q.entry(token).or_default();
+    if list.len() < 50 {
+        list.push(text.chars().take(4000).collect());
+    }
 }
 
 // ---------- phone commands ----------
@@ -355,55 +418,74 @@ fn my_ip() -> String {
 fn desk_file(sh: &Shared) -> PathBuf {
     sh.dir.join("desktop.json")
 }
-pub fn read_desk_pub(sh: &Shared) -> Option<Desktop> {
-    read_desk(sh)
-}
-fn read_desk(sh: &Shared) -> Option<Desktop> {
+pub fn read_desk(sh: &Shared) -> Option<Desktop> {
     std::fs::read_to_string(desk_file(sh)).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build()
+fn http(secs: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(Duration::from_secs(secs)).build()
+}
+
+fn body_of(r: ureq::Response) -> Result<Vec<u8>, String> {
+    let mut b = Vec::new();
+    r.into_reader().take(8 * 1024 * 1024).read_to_end(&mut b).map_err(|e| e.to_string())?;
+    Ok(b)
+}
+
+/// Addresses to try for a `host:port` URL: IPv6 literals need brackets.
+fn addr(h: &str, port: u16) -> String {
+    if h.contains(':') && !h.starts_with('[') {
+        format!("[{h}]:{port}")
+    } else {
+        format!("{h}:{port}")
+    }
+}
+
+/// Pairs this phone with the computer app at one of `hosts`, using the code on its screen.
+pub fn do_pair(sh: &Shared, hosts: Vec<String>, port: Option<u16>, code: &str, name: Option<String>) -> Result<String, String> {
+    let port = port.unwrap_or(PORT);
+    let code: String = code.chars().filter(|c| c.is_ascii_digit()).collect();
+    if code.len() != 6 {
+        return Err("Enter the 6-digit code shown on the computer".into());
+    }
+    let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Phone".to_string());
+    let hello = json!({"name": name, "ip": my_ip()}).to_string();
+    let mut last = "Enter the computer's address".to_string();
+    let mut found: Option<(String, Value)> = None;
+    for host in hosts.iter().map(|h| h.trim()).filter(|h| !h.is_empty()) {
+        let (asked, wire) = fleet_proto::ask(&code_key(&code), hello.as_bytes()).map_err(|e| e.to_string())?;
+        match http(5).post(&format!("http://{}/pair", addr(host, port))).send_bytes(&wire) {
+            Ok(resp) => {
+                let plain = asked.answer(&body_of(resp)?).map_err(|_| "The computer's answer could not be read. Update Fleet on both devices.".to_string())?;
+                found = Some((host.to_string(), serde_json::from_slice(&plain).map_err(|e| e.to_string())?));
+                break;
+            }
+            Err(ureq::Error::Status(404, _)) => return Err("The computer runs an older Fleet. Update it, then pair again.".into()),
+            Err(ureq::Error::Status(_, resp)) => {
+                let v: Value = serde_json::from_str(&resp.into_string().unwrap_or_default()).unwrap_or(Value::Null);
+                return Err(v["error"].as_str().unwrap_or("Pairing refused").to_string());
+            }
+            Err(e) => last = format!("Could not reach the computer: {e}"),
+        }
+    }
+    let (host, v) = found.ok_or(last)?;
+    let key = v["key"].as_str().filter(|k| key_from_string(k).is_some()).ok_or("Bad reply")?;
+    let d = Desktop {
+        name: v["name"].as_str().unwrap_or("Computer").to_string(),
+        host,
+        hosts,
+        port,
+        token: v["token"].as_str().ok_or("Bad reply")?.to_string(),
+        key: key.to_string(),
+    };
+    write_private(&desk_file(sh), &serde_json::to_string(&d).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(d.name)
 }
 
 #[tauri::command]
 pub async fn pair_with(sh: State<'_, Link>, hosts: Vec<String>, port: Option<u16>, code: String, name: Option<String>) -> Result<String, String> {
     let sh = sh.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let port = port.unwrap_or(PORT);
-        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Phone".to_string());
-        let body = json!({"code": code, "name": name, "ip": my_ip()}).to_string();
-        let mut last = "No address given".to_string();
-        let mut found: Option<(String, Value)> = None;
-        for host in &hosts {
-            let r = agent().post(&format!("http://{host}:{port}/pair")).send_string(&body);
-            match r {
-                Ok(resp) => {
-                    let v: Value = serde_json::from_str(&resp.into_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-                    found = Some((host.clone(), v));
-                    break;
-                }
-                Err(ureq::Error::Status(_, resp)) => {
-                    let v: Value = serde_json::from_str(&resp.into_string().unwrap_or_default()).unwrap_or(Value::Null);
-                    return Err(v["error"].as_str().unwrap_or("Pairing refused").to_string());
-                }
-                Err(e) => last = format!("Could not reach the computer: {e}"),
-            }
-        }
-        let (host, v) = found.ok_or(last)?;
-        let d = Desktop {
-            name: v["name"].as_str().unwrap_or("Computer").to_string(),
-            host,
-            hosts,
-            port,
-            token: v["token"].as_str().ok_or("Bad reply")?.to_string(),
-            key: v["key"].as_str().unwrap_or("").to_string(),
-        };
-        std::fs::write(desk_file(&sh), serde_json::to_string(&d).unwrap()).map_err(|e| e.to_string())?;
-        Ok(d.name)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || do_pair(&sh, hosts, port, &code, name)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -419,35 +501,13 @@ pub fn clear_desktop(sh: &Shared) {
     let _ = std::fs::remove_file(desk_file(sh));
 }
 
-/// Unpairs this phone and tells the computer so it forgets the phone too (if it cannot be reached, the computer keeps
-/// the entry until someone removes it there).
-#[tauri::command]
-pub async fn unpair_desktop(sh: State<'_, Link>) -> Result<(), String> {
-    let sh = sh.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Some(d) = read_desk(&sh) {
-            let mut order = vec![d.host.clone()];
-            for h in &d.hosts {
-                if !order.contains(h) {
-                    order.push(h.clone());
-                }
-            }
-            let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
-            for h in order {
-                let url = format!("http://{}:{}/unpair", h, d.port);
-                if a.post(&url).set("Authorization", &format!("Bearer {}", d.token)).send_string("{}").is_ok() {
-                    break;
-                }
-            }
-        }
-        clear_desktop(&sh);
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-fn get_json(sh: &Shared, path: &str) -> Result<Value, String> {
+/// One encrypted question to the paired computer. `Err("UNPAIRED")` when the computer no longer knows this phone
+/// (the pairing is then removed here too).
+pub fn ask_computer(sh: &Shared, op: &str, secs: u64) -> Result<Value, String> {
     let mut d = read_desk(sh).ok_or("Not paired")?;
+    let key = key_from_string(&d.key).ok_or("Pair this phone with the computer again (it needs a new key)")?;
+    let id = phone_id(&key);
+    let question = json!({"op": op, "ip": my_ip()}).to_string();
     let mut order = vec![d.host.clone()];
     for h in &d.hosts {
         if !order.contains(h) {
@@ -456,31 +516,46 @@ fn get_json(sh: &Shared, path: &str) -> Result<Value, String> {
     }
     let mut last = String::from("Computer not reachable");
     for h in order {
-        let url = format!("http://{}:{}{}", h, d.port, path);
-        match agent().get(&url).set("Authorization", &format!("Bearer {}", d.token)).call() {
+        let (asked, wire) = fleet_proto::ask(&key, question.as_bytes()).map_err(|e| e.to_string())?;
+        match http(secs).post(&format!("http://{}/x?p={id}", addr(&h, d.port))).send_bytes(&wire) {
             Ok(r) => {
+                let plain = asked.answer(&body_of(r)?).map_err(|_| "The computer's answer could not be read".to_string())?;
                 if h != d.host {
                     d.host = h; // remember the address that worked
-                    let _ = std::fs::write(desk_file(sh), serde_json::to_string(&d).unwrap_or_default());
+                    let _ = write_private(&desk_file(sh), &serde_json::to_string(&d).unwrap_or_default());
                 }
-                return serde_json::from_str(&r.into_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string());
+                return serde_json::from_slice(&plain).map_err(|e| e.to_string());
             }
             Err(ureq::Error::Status(401, _)) => {
                 // the computer does not know this phone any more: it was unpaired there
                 clear_desktop(sh);
                 return Err("UNPAIRED".into());
             }
+            Err(ureq::Error::Status(404, _)) => last = "The computer runs an older Fleet. Update it, then pair again.".into(),
             Err(e) => last = e.to_string(),
         }
     }
     Err(last)
 }
 
+/// Unpairs this phone and tells the computer so it forgets the phone too (if it cannot be reached, the computer keeps
+/// the entry until someone removes it there).
+#[tauri::command]
+pub async fn unpair_desktop(sh: State<'_, Link>) -> Result<(), String> {
+    let sh = sh.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = ask_computer(&sh, "unpair", 3);
+        clear_desktop(&sh);
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn inbox_poll(sh: State<'_, Link>) -> Result<Vec<String>, String> {
     let sh = sh.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let v = get_json(&sh, &format!("/inbox?ip={}", my_ip()))?;
+        let v = ask_computer(&sh, "inbox", 5)?;
         Ok(v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default())
     })
     .await
@@ -491,33 +566,82 @@ pub async fn inbox_poll(sh: State<'_, Link>) -> Result<Vec<String>, String> {
 #[tauri::command]
 pub async fn desktop_devices(sh: State<'_, Link>) -> Result<Value, String> {
     let sh = sh.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || get_json(&sh, "/devices"))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || ask_computer(&sh, "devices", 8)).await.map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A phone unpairs itself: the computer forgets it, and a later check-in with the old token is refused.
-    #[test]
-    fn phone_unpair_reaches_the_computer() {
-        let dir = std::env::temp_dir().join(format!("fleet-unpair-test-{}", uuid::Uuid::new_v4()));
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fleet-{tag}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let sh: Link = Arc::new(Shared::new(dir.clone()));
-        sh.phones.lock().unwrap().push(Phone { token: "abc".into(), name: "Test phone".into(), ip: String::new(), adb: String::new(), key: String::new() });
-        let s2 = sh.clone();
-        std::thread::spawn(move || serve(s2));
+        dir
+    }
+
+    /// A phone pairs with the code, talks to the computer, and unpairs: nothing readable is on the wire, a wrong
+    /// code is refused, and after unpairing the computer no longer knows the phone.
+    #[test]
+    fn pair_talk_unpair() {
+        let (cdir, pdir) = (temp("computer"), temp("phone"));
+        let computer: Link = Arc::new(Shared::new(cdir.clone()));
+        let phone = Shared::new(pdir.clone());
+        let c2 = computer.clone();
+        std::thread::spawn(move || serve(c2));
         std::thread::sleep(Duration::from_millis(400));
-        let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
-        let url = |p: &str| format!("http://127.0.0.1:{PORT}{p}");
-        assert!(a.get(&url("/inbox")).set("Authorization", "Bearer abc").call().is_ok(), "paired phone is accepted");
-        assert!(a.post(&url("/unpair")).set("Authorization", "Bearer abc").send_string("{}").is_ok());
-        assert!(sh.phones.lock().unwrap().is_empty(), "computer forgot the phone");
-        match a.get(&url("/inbox")).set("Authorization", "Bearer abc").call() {
-            Err(ureq::Error::Status(401, _)) => {}
-            other => panic!("expected 401, got {:?}", other.map(|r| r.status())),
+        let hosts = vec!["127.0.0.1".to_string()];
+
+        let code = computer.code.lock().unwrap().0.clone();
+        let wrong = if code == "000000" { "111111" } else { "000000" };
+        assert_eq!(do_pair(&phone, hosts.clone(), None, wrong, None).unwrap_err(), "Wrong code");
+        assert!(computer.phones.lock().unwrap().is_empty());
+        assert_eq!(computer.code.lock().unwrap().0, code, "one wrong guess keeps the code");
+
+        do_pair(&phone, hosts.clone(), None, &code, Some("Test phone".into())).unwrap();
+        assert_ne!(computer.code.lock().unwrap().0, code, "the code is single use");
+        let saved = computer.phones.lock().unwrap().clone();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Test phone");
+        let desk = read_desk(&phone).unwrap();
+        assert_eq!(desk.key, saved[0].key, "both sides hold the same key");
+
+        // the pairing request and its answer carry neither the code nor the key in the clear
+        let (asked, wire) = fleet_proto::ask(&code_key("123456"), br#"{"name":"x"}"#).unwrap();
+        assert!(!String::from_utf8_lossy(&wire).contains("123456") && !String::from_utf8_lossy(&wire).contains("name"));
+        drop(asked);
+
+        computer.queue.lock().unwrap().entry(saved[0].token.clone()).or_default().push("hello phone".into());
+        assert_eq!(ask_computer(&phone, "inbox", 3).unwrap(), json!(["hello phone"]));
+        assert_eq!(ask_computer(&phone, "inbox", 3).unwrap(), json!([]));
+        assert!(ask_computer(&phone, "devices", 3).unwrap().is_array());
+
+        // someone without the key gets nothing
+        let id = phone_id(&key_from_string(&desk.key).unwrap());
+        let (_, forged) = fleet_proto::ask(&[1u8; 32], br#"{"op":"inbox"}"#).unwrap();
+        match http(3).post(&format!("http://127.0.0.1:{PORT}/x?p={id}")).send_bytes(&forged) {
+            Err(ureq::Error::Status(400, _)) => {}
+            other => panic!("expected 400, got {:?}", other.map(|r| r.status())),
+        }
+
+        ask_computer(&phone, "unpair", 3).unwrap();
+        assert!(computer.phones.lock().unwrap().is_empty(), "computer forgot the phone");
+        assert_eq!(ask_computer(&phone, "inbox", 3).unwrap_err(), "UNPAIRED");
+        assert!(read_desk(&phone).is_none(), "the phone forgot the computer too");
+        let _ = std::fs::remove_dir_all(&cdir);
+        let _ = std::fs::remove_dir_all(&pdir);
+    }
+
+    #[test]
+    fn private_files() {
+        let dir = temp("private");
+        let p = dir.join("x.json");
+        write_private(&p, "one").unwrap();
+        write_private(&p, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "two");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

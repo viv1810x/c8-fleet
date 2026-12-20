@@ -1,6 +1,7 @@
 //! The phone's live link to the computer. The phone app keeps an encrypted connection (Noise, with a key made when
 //! the two were paired) open to the computer app. Through it the computer sees the phone's battery and what is
-//! playing, and can press play / next / volume or make the phone ring.
+//! playing, gets the phone's notifications (if that is turned on), and can press play / next / volume or make the
+//! phone ring.
 //!
 //! Computer side: a listener on SESSION_PORT; every paired phone that connects becomes a "session".
 //! Phone side: `phone_link_run` keeps connecting out to the computer and bridges to the Android background
@@ -74,6 +75,14 @@ async fn handle(app: AppHandle, link: Link, mut sock: TcpStream) {
                 if ev == "state" {
                     *sess.info.lock().unwrap() = data.clone();
                     let _ = app.emit("phone-event", json!({"token": token, "name": ev, "data": data}));
+                } else if ev == "ping" {
+                    // answer, so the phone can tell a live link from one that silently died
+                    let mut tx = sess.tx.lock().await;
+                    if tokio::time::timeout(Duration::from_secs(5), tx.send(&Msg::Event { name: "pong".into(), data: Value::Null })).await.map(|r| r.is_err()).unwrap_or(true) {
+                        break;
+                    }
+                } else if ev == "notify" {
+                    crate::link::show_notification(&data);
                 } else if ev == "sync" {
                     // the phone sent the computers it knows about
                     let list = data["devices"].as_array().cloned().unwrap_or_default();
@@ -205,12 +214,12 @@ impl Drop for Abort {
 }
 
 async fn link_inner(sh: Link, dir: Option<std::path::PathBuf>, app: Option<AppHandle>) -> Result<(), String> {
-    let desk = crate::link::read_desk_pub(&sh).ok_or("This phone is not paired with a computer")?;
+    let desk = crate::link::read_desk(&sh).ok_or("This phone is not paired with a computer")?;
     let key = key_from_string(&desk.key).ok_or("Pair this phone with the computer again (it needs a new key)")?;
     // the Android service reads the token from its own files folder, so the phone tells us exactly where that is
     let tokdir = dir.unwrap_or_else(|| sh.dir.clone());
     let token = uuid::Uuid::new_v4().simple().to_string();
-    std::fs::write(tokdir.join("share.token"), &token).map_err(|e| e.to_string())?;
+    crate::link::write_private(&tokdir.join("share.token"), &token).map_err(|e| e.to_string())?;
     let listener = TcpListener::bind(LOOPBACK).await.map_err(|e| format!("Could not prepare the phone link: {e}"))?;
     let _k = Abort(tokio::spawn(android_side(listener, token)));
 
@@ -257,6 +266,11 @@ async fn to_computer(order: &[String], key: &fleet_proto::Key) -> Result<bool, S
     for (n, d) in known {
         tx.send(&Msg::Event { name: n, data: d }).await.map_err(|e| e.to_string())?;
     }
+    // a ping every few seconds keeps the link alive even when Android has paused the background service; the
+    // computer answers each one, so silence from it means the link is gone (Wi-Fi dropped, computer asleep)
+    let mut beat = tokio::time::interval(Duration::from_secs(5));
+    beat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut heard = tokio::time::Instant::now();
     loop {
         tokio::select! {
             e = ev.recv() => match e {
@@ -264,12 +278,21 @@ async fn to_computer(order: &[String], key: &fleet_proto::Key) -> Result<bool, S
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(_) => return Ok(false),
             },
-            m = rx.recv() => match m {
-                Ok(Msg::Req { method, .. }) if method == "unpair" => return Ok(true),
-                Ok(Msg::Req { method, params, .. }) => { let _ = b.cmd_tx.send(json!({"m": method, "p": params}).to_string()); }
-                Ok(_) => {}
-                Err(_) => return Ok(false),
+            m = rx.recv() => {
+                heard = tokio::time::Instant::now();
+                match m {
+                    Ok(Msg::Req { method, .. }) if method == "unpair" => return Ok(true),
+                    Ok(Msg::Req { method, params, .. }) => { let _ = b.cmd_tx.send(json!({"m": method, "p": params}).to_string()); }
+                    Ok(_) => {}
+                    Err(_) => return Ok(false),
+                }
             },
+            _ = beat.tick() => {
+                if heard.elapsed() > Duration::from_secs(25) {
+                    return Ok(false);
+                }
+                tx.send(&Msg::Event { name: "ping".into(), data: Value::Null }).await.map_err(|e| e.to_string())?;
+            }
         }
     }
 }
@@ -302,6 +325,9 @@ async fn android_side(listener: TcpListener, token: String) {
                     if let Ok(v) = serde_json::from_slice::<Value>(&p) {
                         let n = v["n"].as_str().unwrap_or("").to_string();
                         let d = v["d"].clone();
+                        if n == "ping" {
+                            continue; // the link keeps its own heartbeat
+                        }
                         if n == "state" {
                             b.last.lock().unwrap().insert(n.clone(), d.clone());
                         }
@@ -353,7 +379,7 @@ mod tests {
             assert_eq!(String::from_utf8_lossy(&id), phone_id(&key));
             let (mut tx, mut rx) = accept_stream(s, &key, Duration::from_secs(5)).await.unwrap();
             let mut got_state = None;
-            for _ in 0..5 {
+            for _ in 0..20 {
                 if let Ok(Msg::Event { name, data }) = rx.recv().await {
                     if name == "state" {
                         got_state = Some(data);
@@ -363,7 +389,7 @@ mod tests {
             }
             tx.send(&Msg::Req { id: 0, method: "media".into(), params: json!({"cmd": "next"}) }).await.unwrap();
             let mut got_sync = None;
-            for _ in 0..5 {
+            for _ in 0..20 {
                 if let Ok(Msg::Event { name, data }) = rx.recv().await {
                     if name == "sync" {
                         got_sync = Some(data);

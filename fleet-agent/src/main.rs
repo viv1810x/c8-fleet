@@ -3,15 +3,11 @@
 //!   fleet-agent qr               show the pairing QR code (also available as `fleet-qr`)
 //!   fleet-agent install-service  install and start it as a systemd user service
 //!   fleet-agent uninstall-service
-//!   fleet-agent relay ...        control remote access through the built-in Fleet relay
-//!   fleet-agent tunnel ...       reach this machine from anywhere through a Cloudflare Tunnel
 //!   fleet-agent reset-key        make a new key (every paired phone must scan again)
 mod qr;
-mod relay;
 mod screen;
 mod server;
 mod sys;
-mod tunnel;
 
 pub mod key {
     use fleet_proto::{key_from_string, key_to_string, Key};
@@ -50,11 +46,11 @@ const HELP: &str = "Fleet Agent
   fleet-agent qr [options]      show the QR code that adds this machine to Fleet (same as fleet-qr)
   fleet-agent install-service   install and start it as a systemd user service
   fleet-agent uninstall-service stop and remove it
-  fleet-agent relay status|on|off|set <url>|reset   remote access through the Fleet relay (on by default)
-  fleet-agent tunnel ...        or through your own Cloudflare Tunnel:
-                                  tunnel set <hostname> <token> | status | off | install-cloudflared
   fleet-agent reset-key         make a new pairing key (phones must scan again)
-  fleet-agent --version";
+  fleet-agent --version
+
+Away from home, reach this machine over Tailscale: install Tailscale on it and on your phone,
+then run fleet-qr again so the code carries the Tailscale address.";
 
 fn systemctl(args: &[&str]) -> bool {
     std::process::Command::new("systemctl").arg("--user").args(args).status().map(|s| s.success()).unwrap_or(false)
@@ -82,8 +78,6 @@ fn main() {
             }
         }
         Some("qr") => qr::run(rest[1..].to_vec()),
-        Some("tunnel") => tunnel::cli(&rest[1..]),
-        Some("relay") => relay::cli(&rest[1..]),
         Some("reset-key") => {
             key::create().expect("could not write the key");
             println!("New key created. Restart the agent and scan the QR code again on each phone.");

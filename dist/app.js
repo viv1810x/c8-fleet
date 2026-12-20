@@ -2,7 +2,7 @@ const T = window.__TAURI__;
 const invoke = (c, a) => T.core.invoke(c, a);
 const $ = (id) => document.getElementById(id);
 const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
-let devices = [], status = {}, editing = null, editRelay = '', remoteState = {};
+let devices = [], status = {}, editing = null, remoteState = {};
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
 let tab = store.get('fleetTab') === 'server' ? 'server' : 'pc';
@@ -86,7 +86,6 @@ function render() {
     $('etext').textContent = 'On the machine, run fleet-qr --link in a terminal. Then add it here.';
     $('ecta').textContent = pc ? 'Add a computer' : 'Add a server';
     $('ecta').onclick = addFlow;
-    $('emanual').hidden = true;
     $('add').hidden = true;
     return;
   }
@@ -99,10 +98,7 @@ function render() {
       '<div class="t"><div class="n"></div><div class="s"></div></div>' +
       (st === false && d.mac ? '<button class="wake">Wake</button>' : '<div class="st ' + (st === true ? 'on' : st === false ? 'off' : '') + '"><i></i>' + (st === true ? 'Online' : st === false ? 'Offline' : '…') + '</div>') +
       '<button class="more" aria-label="More">' + ico('more') + '</button>';
-    if (document.body.classList.contains('desktop')) {
-      c.oncontextmenu = (e) => { e.preventDefault(); manage(d); };
-      if (cur && cur.id === d.id && $('welcome').hidden) c.classList.add('sel');
-    }
+    if (DESK) c.oncontextmenu = (e) => { e.preventDefault(); manage(d); };
     if (tintOf(d)) { c.classList.add('tinted'); c.style.setProperty('--tint', tintOf(d)); }
     c.querySelector('.n').textContent = d.name || d.host;
     c.querySelector('.s').textContent = d.host + ' · ' + sys;
@@ -178,7 +174,7 @@ function edit(d) {
   e.ssh.checked = !!v.ssh; e.sshPort.value = v.sshPort || 22; e.user.value = v.user || '';
   e.pass.value = v.pass || ''; e.key.value = v.key || ''; e.ctrlUrl.value = v.ctrlUrl || '';
   e.mac.value = v.mac || ''; e.statusPort.value = v.statusPort || '';
-  e.agentPort.value = v.agentPort || ''; e.agentKey.value = v.agentKey || ''; e.agentHost.value = v.agentHost || ''; editRelay = v.agentRelay || ''; e.tsHost.value = v.tsHost || ''; e.remote.value = v.remote || '';
+  e.agentPort.value = v.agentPort || ''; e.agentKey.value = v.agentKey || ''; e.tsHost.value = v.tsHost || '';
   $('e-title').textContent = d ? 'Edit machine' : 'New machine';
   $('e-delete').hidden = !d; sshVis(); show('edit'); $('form').scrollTop = 0;
 }
@@ -192,7 +188,7 @@ $('e-save').onclick = async () => {
     id: editing ? editing.id : '', name: e.name.value.trim(), host: e.host.value.trim(), kind: e.kind.value, group: e.group.value,
     ssh: e.ssh.checked, sshPort: parseInt(e.sshPort.value) || 22, user: e.user.value.trim(), pass: e.pass.value,
     key: e.key.value, hostKey: '', ctrlUrl: e.ctrlUrl.value.trim(), mac: e.mac.value.trim(),
-    statusPort: parseInt(e.statusPort.value) || 0, agentPort: parseInt(e.agentPort.value) || 0, agentKey: e.agentKey.value.trim(), agentHost: e.agentHost.value.trim(), agentRelay: editRelay, tsHost: e.tsHost.value.trim(), remote: e.remote.value,
+    statusPort: parseInt(e.statusPort.value) || 0, agentPort: parseInt(e.agentPort.value) || 0, agentKey: e.agentKey.value.trim(), tsHost: e.tsHost.value.trim(),
   };
   try { await invoke('save_device', { device: dev }); } catch (x) { return toast(nice(x)); }
   tab = dev.group; store.set('fleetTab', tab);
@@ -231,7 +227,7 @@ function startTerm(d, why) {
 }
 function problem(d, code) {
   const n = d.name || d.host, port = d.sshPort || 22;
-  if (code === 'TIMEOUT') return { t: 'Can’t reach ' + n, x: 'It did not answer. Check that it is turned on and that you are on the same network, or connected to your VPN.', a: d.mac ? [['Wake it up', () => wake(d)]] : [] };
+  if (code === 'TIMEOUT') return { t: 'Can’t reach ' + n, x: 'It did not answer. Check that it is turned on and that you are on the same network. Away from home, turn Tailscale on.', a: d.mac ? [['Wake it up', () => wake(d)]] : [] };
   if (code === 'AUTH') return { t: 'Wrong username or password', x: 'Check the username and password for ' + n + '.', a: [['Try again', () => { closeTerm(); startTerm(d, 'The last password was not accepted.'); }], ['Edit details', () => { closeTerm(); edit(d); }]] };
   if (code === 'HOSTKEY') return { t: 'This machine looks different', x: 'Its SSH identity changed since the last visit. That is normal if you reinstalled it. If not, someone might be intercepting the connection.', a: [['Trust the new identity', async () => { await invoke('forget_host_key', { id: d.id }); closeTerm(); startTerm(d); }]] };
   if (code.startsWith('CONNECT:')) {
@@ -354,7 +350,7 @@ async function handleScan(text) {
       const nd = {
         name: q.get('n') || '', host: q.get('h') || '', kind, group: q.get('g') === 'server' ? 'server' : 'pc',
         ssh: q.get('s') !== '0', sshPort: parseInt(q.get('p')) || 22, user: q.get('u') || '',
-        ctrlUrl: q.get('c') || '', mac: q.get('m') || '', agentPort: parseInt(q.get('ap')) || 0, agentKey: q.get('ak') || '', agentHost: q.get('th') || '', agentRelay: q.get('rl') || '', tsHost: q.get('ts') || '',
+        ctrlUrl: q.get('c') || '', mac: q.get('m') || '', agentPort: parseInt(q.get('ap')) || 0, agentKey: q.get('ak') || '', tsHost: q.get('ts') || '',
       };
       if (!nd.host) return toast('That QR code has no address in it.');
       if (q.get('pc')) { // the computer app's code: pair this phone with it too
@@ -364,8 +360,8 @@ async function handleScan(text) {
       const old = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort);
       if (old) {
         tab = groupOf(old); store.set('fleetTab', tab);
-        if (nd.agentKey && (old.agentKey !== nd.agentKey || (old.agentHost || '') !== nd.agentHost || (old.agentRelay || '') !== nd.agentRelay || (old.tsHost || '') !== nd.tsHost)) {
-          const upd = { ...old, agentKey: nd.agentKey, agentPort: nd.agentPort, agentHost: nd.agentHost, agentRelay: nd.agentRelay, tsHost: nd.tsHost };
+        if (nd.agentKey && (old.agentKey !== nd.agentKey || (old.agentPort || 0) !== nd.agentPort || (old.tsHost || '') !== nd.tsHost)) {
+          const upd = { ...old, agentKey: nd.agentKey, agentPort: nd.agentPort, tsHost: nd.tsHost || old.tsHost || '' };
           await invoke('save_device', { device: upd }); await load();
           toast('Fleet Agent paired with ' + (old.name || old.host), 3500, '');
           return openMachine(devices.find((x) => x.id === old.id) || upd);
@@ -398,7 +394,7 @@ async function renderDesktopLink() {
     '<div class="qr">' + (tc ? tc.qr : info.qr) + '</div><p style="text-align:center">or enter this code on the phone</p><p>Address: <b>' + esc(info.ips.join('  or  ')) + '</b></p><div class="code">' + esc(info.code) + '</div>');
   btn(b, 'New code', async () => { await invoke('new_code'); renderLink(); });
   if (!info.phones.length) box('<p>No phones paired yet.</p>');
-  else box('<b>Paired phones (' + info.phones.length + ')</b><p>Pair as many as you like. Open the Phones card in the sidebar to play its music, change its volume or make it ring.</p>');
+  else box('<b>Paired phones (' + info.phones.length + ')</b><p>Pair as many as you like. Open a phone’s controls to play its music, change its volume or make it ring.</p>');
   for (const ph of info.phones) {
     const c = box('<b>' + esc(ph.name) + '</b><p>' + esc(ph.ip || 'address unknown') + '</p>');
     btn(c, 'Open phone controls', openPhone, 'pri');
@@ -427,7 +423,7 @@ async function renderPhoneLink() {
     const b = box('<b>Pair with a computer</b><p>Open Fleet on the computer, click the link icon, and scan the code it shows. You only pair once.</p>');
     btn(b, 'Scan QR code', scanAny, 'pri');
     b.insertAdjacentHTML('beforeend', '<p style="margin-top:14px">Or enter it by hand:</p>');
-    const h = document.createElement('input'); h.placeholder = 'Computer address, e.g. 192.168.1.157'; h.autocapitalize = 'none'; b.appendChild(h);
+    const h = document.createElement('input'); h.placeholder = 'Computer address, e.g. 192.168.1.20'; h.autocapitalize = 'none'; b.appendChild(h);
     const c = document.createElement('input'); c.placeholder = '6-digit code'; c.inputMode = 'numeric'; b.appendChild(c);
     btn(b, 'Pair', () => doPair(h.value.split(',').map((x) => x.trim()).filter(Boolean), c.value.trim()));
   }
@@ -439,7 +435,7 @@ async function importSelf() {
     const me = (await invoke('desktop_devices')).find((d) => d.self); if (!me) return false;
     delete me.self;
     const old = devices.find((x) => x.host === me.host && (x.sshPort || 22) === (me.sshPort || 22));
-    if (old) { await invoke('save_device', { device: { ...old, agentKey: me.agentKey, agentPort: me.agentPort, agentHost: me.agentHost, agentRelay: me.agentRelay, tsHost: me.tsHost } }); await load(); return false; }
+    if (old) { await invoke('save_device', { device: { ...old, agentKey: me.agentKey, agentPort: me.agentPort, tsHost: me.tsHost || old.tsHost || '' } }); await load(); return false; }
     me.id = ''; await invoke('save_device', { device: me }); await load(); return true;
   } catch { return false; }
 }
@@ -492,7 +488,7 @@ function notifBox() {
   b.insertAdjacentHTML('beforeend', '<p>' + (on ? 'Notification access is on.' : 'Needs notification access: tap below, then switch on Fleet.') + '</p>');
   if (!on) btn(b, 'Grant notification access', () => N.openNotifSettings(), 'pri');
   btn(b, N.mirrorOn() ? 'Sending notifications: on (tap to turn off)' : 'Sending notifications: off (tap to turn on)', () => { N.setMirror(!N.mirrorOn()); renderLink(); });
-  b.insertAdjacentHTML('beforeend', '<p>Ongoing and private notifications are skipped.</p>');
+  b.insertAdjacentHTML('beforeend', '<p>They travel over the encrypted link to your computer, so “Stay connected” has to be on' + (linkOff() ? ' (it is off right now)' : '') + '. Ongoing and private notifications are skipped.</p>');
 }
 function startInbox() {
   clearInterval(inboxTimer);
@@ -528,7 +524,7 @@ function agentErr(e, d) {
   const m = s.slice(6);
   if (/pairing key|early eof|decryption|bad key|handshake/i.test(m)) return 'The pairing key does not match ' + n + '. Run fleet-qr on it and scan the code again.';
   if (/refused/i.test(m)) return 'Fleet Agent is not running on ' + n + '. On it, run: fleet-agent install-service';
-  if (/timed out|unreachable|no route/i.test(m)) return 'Cannot reach ' + n + '. Check that it is on, and that you are on the same network or VPN.';
+  if (/timed out|unreachable|no route/i.test(m)) return 'Cannot reach ' + n + '. Check that it is on and that you are on the same network. Away from home, turn Tailscale on.';
   if (/lost/i.test(m)) return 'The connection to ' + n + ' was lost.';
   return m;
 }
@@ -545,7 +541,6 @@ const msgIn = (box, t) => { box.innerHTML = '<div class="empty-s"></div>'; box.f
 
 function openMachine(d) {
   cur = d; show('machine'); clearInterval(mTimer);
-  if (document.body.classList.contains('desktop')) render();
   $('m-title').textContent = d.name || d.host;
   const body = $('m-body'); body.textContent = ''; body.scrollTop = 0;
   const st = status[d.id];
@@ -592,7 +587,7 @@ async function loadStats() {
     box.innerHTML = '<div class="stats">' + stat(Math.round(s.cpu) + '%', 'Processor · ' + s.cores + ' cores' + (s.threads && s.threads !== s.cores ? ', ' + s.threads + ' threads' : ''), s.cpu) + stat(fmtB(memU), 'Memory of ' + fmtB(s.memTotal), memU / s.memTotal * 100) +
       (disk ? stat(fmtB(disk.free), 'Free of ' + fmtB(disk.total), 100 - disk.free / disk.total * 100) : '') + (s.temp != null ? stat(Math.round(s.temp) + '°C', 'Temperature', s.temp) : stat(fmtUp(s.uptime), 'Uptime')) + '</div>' +
       '<div class="sub2"></div>';
-    invoke('agent_route', { id: cur.id }).then((r) => { const el = document.querySelector('#m-body .mhead .s'); if (el && cur) el.textContent = cur.host + (r === 'tunnel' ? ' · via tunnel' : r === 'relay' ? ' · via relay' : r === 'tailscale' ? ' · via Tailscale' : ''); }).catch(() => {});
+    invoke('agent_route', { id: cur.id }).then((r) => { const el = document.querySelector('#m-body .mhead .s'); if (el && cur) el.textContent = cur.host + (r === 'tailscale' ? ' · via Tailscale' : ''); }).catch(() => {});
     box.querySelector('.sub2').textContent = s.os + ' · up ' + fmtUp(s.uptime) + ' · load ' + (s.load || []).map((x) => x.toFixed(1)).join(' ') + (s.battery && s.battery.percent != null ? ' · battery ' + s.battery.percent + '% ' + (s.battery.status || '') : '');
   } catch (e) { if (!box.querySelector('.stats')) msgIn(box, agentErr(e)); }
 }
@@ -832,7 +827,11 @@ function typeText(t) {
       return;
     }
     c.setPointerCapture(e.pointerId); const n = norm(e);
-    if (e.pointerType === 'mouse') { sendMove(n); Asend('in.btn', { b: e.button === 2 ? 273 : e.button === 1 ? 274 : 272, down: true }); return; }
+    if (e.pointerType === 'mouse') {
+      // keep the keyboard going to the remote screen: a click must not take the focus away from the hidden text field
+      e.preventDefault(); if (document.activeElement !== $('v-text')) $('v-text').focus({ preventScroll: true });
+      sendMove(n); Asend('in.btn', { b: e.button === 2 ? 273 : e.button === 1 ? 274 : 272, down: true }); return;
+    }
     vw.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: Date.now(), moved: false, long: false });
     if (vw.ptrs.size === 1) {
       sendMove(n); if (vw.drag) { Asend('in.btn', { b: 272, down: true }); vw.dragging = true; }
@@ -911,7 +910,8 @@ function intro(first) {
     ['scan', 'Add a machine with a QR code', '<div class="step"><em>1</em><span>On the machine, open a terminal and run:</span></div><code>fleet-qr</code><div class="step"><em>2</em><span>' + (mobile ? 'Here, tap Add, then Scan a QR code, and point the camera at the terminal.' : 'On your phone, open Fleet and tap Add, then scan the code.') + '</span></div><div class="step"><em>3</em><span>Check the details and tap Save. Fleet asks for the password when you first connect.</span></div>'],
     ['monitor', 'Computers and servers', '<p><b>Computers</b> are your desktops and laptops. <b>Servers</b> are the machines that stay on all the time.</p><p>fleet-qr puts each one in the right tab, and you can move it any time under Edit.</p>'],
     ['phone', 'Connect phone and computer', '<p>Open Fleet on your computer and scan the code it shows (Add, then Scan a QR code). One scan adds that computer to your phone and pairs the two apps.</p><p>After that your phone’s notifications show on the computer, you can send text to the phone, and the computer can play, pause and skip its music, change its volume and make it ring. Computers you add on the phone are sent to the computer app too. You can pair as many phones as you like.</p>'],
-    ['download', 'Install on your computer', (mobile && FLEET_DOWNLOAD ? '<p>Get the computer version here:</p><code>' + esc(FLEET_DOWNLOAD) + '</code>' : '') + '<p>On Linux, from a terminal:</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash</code><p>On a server (no desktop libraries):</p><code>gh release download -R viv1810x/c8-fleet -p install.sh -O - | bash -s -- --server</code><p class="small">Needs the GitHub CLI signed in, because the repo is private. Tap a command to select it.</p>'],
+    ['globe', 'Away from home', '<p>At home Fleet talks straight to your machines over your own network. Nothing goes through anyone else’s server.</p><p>To reach them from anywhere, install <b>Tailscale</b> on the machine and on this device, then run fleet-qr again and scan the new code. Fleet uses the Tailscale address by itself when you are out.</p>'],
+    ['download', 'Install on your computer', (mobile && FLEET_DOWNLOAD ? '<p>Get the computer version here:</p><code>' + esc(FLEET_DOWNLOAD) + '</code>' : '') + '<p>On Linux, from a terminal:</p><code>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash</code><p>On a server (no desktop needed):</p><code>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --server</code><p class="small">Tap a command to select it.</p>'],
   ];
   let i = 0;
   const draw = () => {
@@ -1013,11 +1013,7 @@ if (DESK) {
     const inField = /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
     if ((e.ctrlKey || e.metaKey) && e.key === 'n') { e.preventDefault(); edit(null); }
     else if ((e.ctrlKey || e.metaKey) && e.key === ',') { e.preventDefault(); openSettings(); }
-    else if (e.key === 'Escape' && !inField) {
-      if (!$('sheet').hidden) $('sheet').hidden = true;
-      else if (!$('settings').hidden || !$('edit').hidden || !$('link').hidden || !$('phone').hidden) show('list');
-      else if (!$('machine').hidden) { clearInterval(mTimer); show('list'); render(); }
-    }
+    else if (e.key === 'Escape' && !inField) goBack();
   });
 }
 
@@ -1025,10 +1021,9 @@ if (DESK) {
 function factsOf(nd) {
   const f = [[nd.group === 'server' ? 'Server' : 'Computer', '']];
   if (nd.agentKey) f.push(['Fleet Agent', 'ok']);
-  if (nd.agentKey) f.push(['Works away from home', 'ok']);
   if (nd.ssh) f.push(['Terminal (SSH)', '']);
   if (nd.mac) f.push(['Wake-on-LAN', '']);
-  if (nd.tsHost) f.push(['Tailscale', '']);
+  if (nd.agentKey && nd.tsHost) f.push(['Away from home with Tailscale', 'ok']);
   return f;
 }
 function confirmAdd(nd, again) {
@@ -1042,7 +1037,7 @@ function confirmAdd(nd, again) {
   const btn = (label, cls, fn) => { const b = document.createElement('button'); if (cls) b.className = cls; b.textContent = label; b.onclick = () => { $('sheet').hidden = true; fn(); }; p.appendChild(b); };
   btn('Add this machine', 'go', async () => {
     try {
-      await invoke('save_device', { device: { id: '', name: nd.name, host: nd.host, kind: nd.kind === 'Server' ? 'Linux' : nd.kind, group: nd.group, ssh: nd.ssh, sshPort: nd.sshPort, user: nd.user, pass: '', key: '', hostKey: '', ctrlUrl: nd.ctrlUrl, mac: nd.mac, statusPort: 0, agentPort: nd.agentPort, agentKey: nd.agentKey, agentHost: nd.agentHost, agentRelay: nd.agentRelay, tsHost: nd.tsHost || '' } });
+      await invoke('save_device', { device: { id: '', name: nd.name, host: nd.host, kind: nd.kind === 'Server' ? 'Linux' : nd.kind, group: nd.group, ssh: nd.ssh, sshPort: nd.sshPort, user: nd.user, pass: '', key: '', hostKey: '', ctrlUrl: nd.ctrlUrl, mac: nd.mac, statusPort: 0, agentPort: nd.agentPort, agentKey: nd.agentKey, tsHost: nd.tsHost || '' } });
       tab = nd.group; store.set('fleetTab', tab); await load();
       toast((nd.name || nd.host) + ' added', 2500, '');
       const d = devices.find((x) => x.host === nd.host && (x.sshPort || 22) === nd.sshPort); if (d) openMachine(d);
@@ -1058,7 +1053,7 @@ function fillFromScan(nd) {
   const e = f();
   e.name.value = nd.name; e.host.value = nd.host; e.kind.value = nd.kind === 'Server' ? 'Linux' : nd.kind; e.group.value = nd.group;
   e.ssh.checked = nd.ssh; e.sshPort.value = nd.sshPort; e.user.value = nd.user; e.ctrlUrl.value = nd.ctrlUrl; e.mac.value = nd.mac;
-  e.agentPort.value = nd.agentPort || ''; e.agentKey.value = nd.agentKey; e.agentHost.value = nd.agentHost; editRelay = nd.agentRelay; e.tsHost.value = nd.tsHost || ''; sshVis();
+  e.agentPort.value = nd.agentPort || ''; e.agentKey.value = nd.agentKey; e.tsHost.value = nd.tsHost || ''; sshVis();
   $('e-title').textContent = 'New from QR';
 }
 
@@ -1070,15 +1065,6 @@ async function refreshPhones() {
   if (!isDesktop) return;
   try { phones = (await invoke('pairing_info')).phones || []; } catch { phones = []; }
   try { live = {}; for (const x of await invoke('phone_sessions')) live[x.token] = x.info || {}; } catch {}
-  const pc = $('phonecard');
-  pc.hidden = true; pc.textContent = ''; if (1) return; // the Phone button in the header opens this page; one entry is enough
-  pc.hidden = false; pc.textContent = '';
-  const on = phones.filter((p) => live[p.token]).length;
-  const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button');
-  c.innerHTML = '<div class="ico">' + ico('phone') + '</div><div class="t"><div class="n"></div><div class="s"></div></div>';
-  c.querySelector('.n').textContent = phones.length > 1 ? 'Phones' : phones.length ? (phones[0].name || 'Phone') : 'Your phone';
-  c.querySelector('.s').textContent = !phones.length ? 'Connect your phone' : on ? on + ' of ' + phones.length + ' connected' : phones.length + ' paired';
-  c.onclick = openPhone; pc.appendChild(c);
 }
 const sigPhones = () => JSON.stringify([phones.map((p) => p.token + p.name), live]);
 async function openPhone() {
@@ -1224,4 +1210,30 @@ $('p-link').onclick = () => $('linkbtn').click();
   mk(r5, 'space', { sym: 0x20, flex: '4', rep: true }); mk(r5, '↵', { sym: SYM.enter, flex: '1.3' });
   mk(r5, 'Aa', { fn: () => { v.classList.remove('fk'); $('v-text').focus(); }, flex: '1.1', cls: 'fn' }); mk(r5, '⌄', { fn: () => v.classList.remove('fk'), flex: '1.1', cls: 'fn' });
   vw.refreshKeys = () => { const up = !!vw.mods.shift; for (const b of chars) b.textContent = up ? b.dataset.ch.toUpperCase() : b.dataset.ch; };
+})();
+
+// ---------- Back ----------
+// Android's Back button, a browser's Back and the iPhone's swipe all follow the page history. Fleet keeps one
+// entry there whenever something is open, so Back closes that thing instead of leaving the app.
+function goBack() {
+  if (scanning) { $('scancancel').click(); return; }
+  if (!$('sheet').hidden) { $('sheet').hidden = true; return; }
+  const open = [...document.querySelectorAll('.screen')].find((x) => !x.hidden);
+  const via = { edit: 'e-cancel', term: 't-back', machine: 'm-back', viewer: 'v-close', link: 'l-back', phone: 'p-back', settings: 's-back', intro: 'i-skip' }[open && open.id];
+  if (via === 'i-skip' && $('i-skip').hidden) $('i-next').click(); else if (via) $(via).click();
+}
+(function backInit() {
+  let armed = false, undoing = false;
+  const home = () => !$('list').hidden && $('sheet').hidden && !scanning;
+  const sync = () => {
+    if (undoing) return;
+    if (!home() && !armed) { try { history.pushState({ fleet: 1 }, ''); armed = true; } catch {} }
+    else if (home() && armed) { armed = false; undoing = true; history.back(); }
+  };
+  window.addEventListener('popstate', () => {
+    if (undoing) { undoing = false; sync(); return; }
+    armed = false; goBack(); sync();
+  });
+  const mo = new MutationObserver(() => sync());
+  for (const el of [...document.querySelectorAll('.screen'), $('sheet'), $('scanbar')]) mo.observe(el, { attributes: true, attributeFilter: ['hidden'] });
 })();

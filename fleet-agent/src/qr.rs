@@ -9,8 +9,9 @@ const HELP: &str = "fleet-qr: show a QR code that adds this machine to Fleet
 
 Usage: fleet-qr [options]
   --name NAME        display name (default: this machine's hostname)
-  --host ADDR        address the phone should use (default: this machine's LAN address;
-                     use your Tailscale address to reach it from anywhere)
+  --host ADDR        address the phone should use (default: this machine's LAN address).
+                     If Tailscale is running here, its address is added by itself, so the
+                     machine can be reached away from home too.
   --port N           SSH port (default: read from sshd config, else 22)
   --user NAME        SSH user (default: the current user)
   --group pc|server  which tab it goes in (default: guessed, servers have no desktop)
@@ -114,9 +115,7 @@ pub fn run(args: Vec<String>) {
         match key::load_or_create() {
             Ok(k) => {
                 link += &format!("&ap={PORT}&ak={}", key_to_string(&k));
-                if let Some(t) = crate::tunnel::host() { link += &format!("&th={}", pct(&t)); }
                 if let Some(ts) = tailscale_ip() { link += &format!("&ts={}", pct(&ts)); }
-                if let Some(r) = crate::relay::custom_url() { link += &format!("&rl={}", pct(&r)); }
             }
             Err(e) => eprintln!("Could not read the agent key: {e}"),
         }
@@ -147,7 +146,8 @@ pub fn run(args: Vec<String>) {
     if agent { println!("  Fleet Agent key included: keep this code private."); }
     if !listening(PORT) && agent { println!("\n  The agent is not running yet. Start it with:  fleet-agent install-service"); }
     if !ssh { println!("  (No SSH server on port {port}; the terminal tab will be off. Controls and screen work through the agent.)"); }
-    println!("\n  In Fleet on your phone: tap Add, then Scan a QR code.");
+    if agent { println!("  {}", if tailscale_ip().is_some() { "Tailscale address included: works away from home when Tailscale is on." } else { "Home network only. For away from home, install Tailscale here and on your phone, then run this again." }); }
+    println!("\n  In Fleet on your phone: tap Add, then Scan a QR code. In a browser or on a computer: run  fleet-qr --link  and paste it.");
 }
 
 /// This machine's Tailscale IPv4 address, if Tailscale is installed and connected.

@@ -99,6 +99,9 @@ drives), volume, what is playing, laptop brightness, keep-awake and power. Good 
 - Programs you started "as administrator" ignore Fleet's mouse and keyboard, for the same reason.
 - The terminal tab needs Windows' own OpenSSH Server (Settings, System, Optional features).
 - The programs are not signed with a paid certificate, so antivirus software may ask about them.
+- If the picture feels slow, run `fleet-agent bench` on the PC: it shows how long each step of making a picture
+  takes there. While someone is watching, the agent writes the same figures to its log
+  (`%APPDATA%\fleet-agent\agent.log`) every half minute.
 
 To remove it: `fleet-agent uninstall-service`, then delete `%LOCALAPPDATA%\Programs\Fleet Agent`.
 
@@ -189,6 +192,7 @@ fleet-agent run               run in the foreground
 fleet-agent install-service   install and start it as a systemd user service
 fleet-agent uninstall-service stop and remove it
 fleet-agent reset-key         create a new pairing key
+fleet-agent bench             Windows: time each step of making a screen picture on this PC
 ```
 
 ## Build from source

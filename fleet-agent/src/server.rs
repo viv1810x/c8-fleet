@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
     net::TcpListener,
     sync::{broadcast, mpsc, Mutex},
@@ -14,12 +17,70 @@ use tokio::{
 
 enum Ctl {
     Msg(Msg),
-    Frames(Option<broadcast::Receiver<Arc<screen::Frame>>>),
+    /// Pass pictures on from now on (or stop). `acks`: the app confirms every picture it gets.
+    /// `first`: pictures to start with.
+    Frames { from: Option<broadcast::Receiver<Arc<screen::Frame>>>, acks: bool, first: Vec<Arc<screen::Frame>> },
+    /// The app got a picture.
+    Ack,
 }
+
+/// How many pictures may be on their way to an app that confirms them. Two keeps the link busy
+/// without old pictures queueing up in front of new ones.
+const IN_FLIGHT: u32 = 2;
+
+/// Decides when pictures go out on one connection, so that what the app shows is as fresh as the
+/// link allows. Only the newest picture of each monitor ever waits here; an older one that has
+/// not left yet is dropped. With an app that confirms pictures, no more than IN_FLIGHT are on
+/// their way at once: on a slow link that means fewer pictures per second, not pictures that
+/// arrive late.
+#[derive(Default)]
+struct Pace {
+    acks: bool,
+    flying: u32,
+    /// when a picture was last sent or confirmed
+    moved: Option<Instant>,
+    held: Vec<Arc<screen::Frame>>,
+}
+
+impl Pace {
+    fn hold(&mut self, fr: Arc<screen::Frame>) {
+        match self.held.iter_mut().find(|h| h.mon == fr.mon) {
+            Some(h) => *h = fr,
+            None => self.held.push(fr),
+        }
+    }
+
+    fn confirmed(&mut self) {
+        self.flying = self.flying.saturating_sub(1);
+        self.moved = Some(Instant::now());
+    }
+
+    /// The pictures to send now.
+    fn ready(&mut self, now: Instant) -> Vec<Arc<screen::Frame>> {
+        if self.held.is_empty() {
+            return Vec::new();
+        }
+        if self.acks && self.flying >= IN_FLIGHT {
+            // Nothing confirmed for a long time means the count is off (the app was reloaded,
+            // say), not that the link is slow: start counting afresh instead of freezing.
+            match self.moved {
+                Some(t) if now.duration_since(t) < STUCK => return Vec::new(),
+                _ => self.flying = 0,
+            }
+        }
+        self.flying += self.held.len() as u32;
+        self.moved = Some(now);
+        std::mem::take(&mut self.held)
+    }
+}
+
+const STUCK: Duration = Duration::from_secs(5);
 
 struct Conn {
     ctl: mpsc::UnboundedSender<Ctl>,
     run: Mutex<Option<Arc<screen::Run>>>,
+    /// Mouse and keyboard requests, applied one after the other in the order they came.
+    input: mpsc::UnboundedSender<(u32, String, Value)>,
     /// Forwarded TCP connections (SSH from the app): channel number -> bytes to write to the local socket.
     chans: std::sync::Mutex<HashMap<u32, mpsc::UnboundedSender<Vec<u8>>>>,
     next_ch: AtomicU32,
@@ -45,28 +106,88 @@ pub async fn serve(key: Key) -> std::io::Result<()> {
 
 async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
     let (ctl_tx, mut ctl_rx) = mpsc::unbounded_channel::<Ctl>();
-    let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), chans: Default::default(), next_ch: AtomicU32::new(1) });
+    let (input_tx, mut input_rx) = mpsc::unbounded_channel::<(u32, String, Value)>();
+    let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), input: input_tx, chans: Default::default(), next_ch: AtomicU32::new(1) });
 
     let writer = tokio::spawn(async move {
         let mut frames: Option<broadcast::Receiver<Arc<screen::Frame>>> = None;
-        loop {
+        let mut pace = Pace::default();
+        'link: loop {
             let next_frame = async {
                 match frames.as_mut() {
                     Some(f) => Some(f.recv().await),
                     None => std::future::pending().await,
                 }
             };
+            // a picture that is being held back gets another look now and then, even if nothing else happens
+            let waiting = !pace.held.is_empty();
+            let look_again = async move {
+                match waiting {
+                    true => tokio::time::sleep(Duration::from_millis(500)).await,
+                    false => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 c = ctl_rx.recv() => match c {
                     None => break,
                     Some(Ctl::Msg(m)) => { if tx.send(&m).await.is_err() { break; } }
-                    Some(Ctl::Frames(f)) => frames = f,
+                    Some(Ctl::Frames { from, acks, first }) => {
+                        frames = from;
+                        pace = Pace { acks, held: first, ..Default::default() };
+                    }
+                    Some(Ctl::Ack) => pace.confirmed(),
                 },
                 r = next_frame => match r {
-                    Some(Ok(fr)) => { if tx.send(&Msg::Frame { mon: fr.mon, w: fr.w, h: fr.h, jpeg: fr.jpeg.clone() }).await.is_err() { break; } }
-                    Some(Err(broadcast::error::RecvError::Lagged(_))) => {} // a slow link skips pictures
+                    Some(Ok(fr)) => {
+                        pace.hold(fr);
+                        // newer pictures that are waiting already replace it
+                        while let Some(f) = frames.as_mut() {
+                            match f.try_recv() {
+                                Ok(fr) => pace.hold(fr),
+                                Err(broadcast::error::TryRecvError::Lagged(_)) => {}
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                    Some(Err(broadcast::error::RecvError::Lagged(_))) => {}
                     _ => frames = None,
                 },
+                _ = look_again => {}
+            }
+            for fr in pace.ready(Instant::now()) {
+                if tx.send(&Msg::Frame { mon: fr.mon, w: fr.w, h: fr.h, jpeg: fr.jpeg.clone() }).await.is_err() {
+                    break 'link;
+                }
+            }
+        }
+    });
+
+    // Mouse and keyboard: one at a time, in order. (Each as its own task could let a click
+    // overtake the pointer move before it, or Enter overtake the text typed before it.)
+    let conn2 = conn.clone();
+    let input = tokio::spawn(async move {
+        let mut next: Option<(u32, String, Value)> = None;
+        loop {
+            let (id, method, params) = match next.take() {
+                Some(n) => n,
+                None => match input_rx.recv().await {
+                    Some(n) => n,
+                    None => break,
+                },
+            };
+            // pointer positions that queued up (the link stalled for a moment): only the last one matters
+            if method == "in.move" && id == 0 {
+                if let Ok(n) = input_rx.try_recv() {
+                    let newer_move = n.1 == "in.move";
+                    next = Some(n);
+                    if newer_move {
+                        continue;
+                    }
+                }
+            }
+            let r = call(&method, &params, &conn2).await;
+            if id != 0 {
+                let _ = conn2.ctl.send(Ctl::Msg(Msg::Res { id, result: r }));
             }
         }
     });
@@ -86,6 +207,14 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
             _ => {}
         }
         if let Msg::Req { id, method, params } = m {
+            if method == "screen.ack" {
+                let _ = conn.ctl.send(Ctl::Ack);
+                continue;
+            }
+            if method.starts_with("in.") {
+                let _ = conn.input.send((id, method, params));
+                continue;
+            }
             let conn = conn.clone();
             tokio::spawn(async move {
                 let r = call(&method, &params, &conn).await;
@@ -100,11 +229,13 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
         screen::release(&run).await;
     }
     writer.abort();
+    input.abort();
 }
 
 fn screen_info(r: &screen::Run) -> Value {
     let (w, h) = r.size();
-    json!({"w": w, "h": h, "view": r.view(), "mons": r.mons.iter().map(|m| json!({"x": m.x, "y": m.y, "w": m.w, "h": m.h})).collect::<Vec<_>>()})
+    // "acks": this agent paces pictures by the app's confirmations (screen.ack) when asked to
+    json!({"w": w, "h": h, "view": r.view(), "acks": true, "mons": r.mons.iter().map(|m| json!({"x": m.x, "y": m.y, "w": m.w, "h": m.h})).collect::<Vec<_>>()})
 }
 
 fn screen_opts(p: &Value) -> (u32, u32, u32) {
@@ -138,20 +269,19 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
             // the capture ended on the machine (sharing was stopped there, or its picture pipeline died): start over
             if g.as_ref().map(|r| r.is_dead()).unwrap_or(false) {
                 if let Some(old) = g.take() {
-                    let _ = conn.ctl.send(Ctl::Frames(None));
+                    let _ = conn.ctl.send(Ctl::Frames { from: None, acks: false, first: Vec::new() });
                     screen::release(&old).await;
                 }
             }
             if g.is_none() {
                 let (w, f, q) = screen_opts(p);
-                let run = screen::acquire(w, f, q).await?;
-                let _ = conn.ctl.send(Ctl::Frames(Some(run.frames.subscribe())));
-                for fr in run.latest() {
-                    let _ = conn.ctl.send(Ctl::Msg(Msg::Frame { mon: fr.mon, w: fr.w, h: fr.h, jpeg: fr.jpeg.clone() }));
-                }
-                *g = Some(run);
+                *g = Some(screen::acquire(w, f, q).await?);
             }
-            Ok(screen_info(g.as_ref().unwrap()))
+            // every start begins the picture stream afresh, also when the screen was shared already
+            // (the app's page may have been reloaded and lost count of what it got)
+            let run = g.as_ref().unwrap();
+            let _ = conn.ctl.send(Ctl::Frames { from: Some(run.frames.subscribe()), acks: p["ack"].as_bool().unwrap_or(false), first: run.latest() });
+            Ok(screen_info(run))
         }
         "screen.view" => {
             let run = conn.run.lock().await.clone().ok_or("Start the screen first")?;
@@ -166,7 +296,7 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
         }
         "screen.stop" => {
             if let Some(run) = conn.run.lock().await.take() {
-                let _ = conn.ctl.send(Ctl::Frames(None));
+                let _ = conn.ctl.send(Ctl::Frames { from: None, acks: false, first: Vec::new() });
                 screen::release(&run).await;
             }
             Ok(json!(true))
@@ -243,4 +373,67 @@ async fn tcp_open(p: &Value, conn: &Arc<Conn>) -> Result<Value, String> {
         let _ = c.ctl.send(Ctl::Msg(Msg::Close { ch }));
     });
     Ok(json!({ "ch": ch }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pic(mon: u8, n: u8) -> Arc<screen::Frame> {
+        Arc::new(screen::Frame { mon, w: 1, h: 1, jpeg: vec![n] })
+    }
+
+    #[test]
+    fn an_app_that_does_not_confirm_gets_every_newest_picture() {
+        let mut p = Pace::default();
+        let t = Instant::now();
+        for n in 0..10 {
+            p.hold(pic(0, n));
+            assert_eq!(p.ready(t).iter().map(|f| f.jpeg[0]).collect::<Vec<_>>(), vec![n]);
+        }
+    }
+
+    #[test]
+    fn only_the_newest_picture_of_each_monitor_waits() {
+        let mut p = Pace::default();
+        p.hold(pic(0, 1));
+        p.hold(pic(1, 2));
+        p.hold(pic(0, 3));
+        let out = p.ready(Instant::now());
+        assert_eq!(out.iter().map(|f| (f.mon, f.jpeg[0])).collect::<Vec<_>>(), vec![(0, 3), (1, 2)]);
+        assert!(p.ready(Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn no_more_than_two_on_their_way_until_confirmed() {
+        let mut p = Pace { acks: true, ..Default::default() };
+        let t = Instant::now();
+        p.hold(pic(0, 1));
+        assert_eq!(p.ready(t).len(), 1);
+        p.hold(pic(0, 2));
+        assert_eq!(p.ready(t).len(), 1);
+        // two are on their way: the next ones wait, and only the newest of them is kept
+        p.hold(pic(0, 3));
+        assert!(p.ready(t).is_empty());
+        p.hold(pic(0, 4));
+        assert!(p.ready(t + Duration::from_secs(1)).is_empty());
+        p.confirmed();
+        let out = p.ready(Instant::now());
+        assert_eq!(out.iter().map(|f| f.jpeg[0]).collect::<Vec<_>>(), vec![4]);
+        p.hold(pic(0, 5));
+        assert!(p.ready(Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn a_lost_count_does_not_freeze_the_picture() {
+        let mut p = Pace { acks: true, ..Default::default() };
+        let t = Instant::now();
+        for n in 0..2 {
+            p.hold(pic(0, n));
+            assert_eq!(p.ready(t).len(), 1);
+        }
+        p.hold(pic(0, 9));
+        assert!(p.ready(t + STUCK - Duration::from_millis(1)).is_empty());
+        assert_eq!(p.ready(t + STUCK).len(), 1);
+    }
 }

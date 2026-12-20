@@ -1,5 +1,6 @@
 # Installs Fleet Agent for Windows from a freshly built zip, the way a user does, and checks that it
-# really works on this machine: pairing, stats, processes, files, a screen picture, mouse and keyboard.
+# really works on this machine: pairing, stats, processes, files, a screen picture, mouse and keyboard,
+# how fast pictures are made, and that they are paced to what the app confirms.
 # Then removes it again and checks that nothing is left. The GitHub build runs this on a Windows machine.
 #
 #   packaging\test-agent-windows.ps1 -Zip out\fleet-agent-windows-x64.zip -Probe fleet-agent\target\release\examples\probe.exe
@@ -33,6 +34,8 @@ function Answer($lines, [string]$method, [int]$nth = 0) {
 # what to show of a long answer
 function Short([string]$s) { if ($s.Length -gt 300) { $s.Substring(0, 300) + '...' } else { $s } }
 
+# a screen size like a real PC's, where the machine lets us (the build machines start at 1024x768)
+try { & powershell.exe -NoProfile -Command 'Set-DisplayResolution -Width 1920 -Height 1080 -Force' 2>&1 | Out-Null; Start-Sleep -Seconds 2 } catch { }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -221,6 +224,55 @@ Check "Ctrl+A replaced the text, Backspace and Enter work: '$($text -replace "`r
 $pos = [System.Windows.Forms.Cursor]::Position
 $wantX = [math]::Round(0.25 * ($screen.Width - 1)); $wantY = [math]::Round(0.75 * ($screen.Height - 1))
 Check "the pointer went where it was sent: at $($pos.X),$($pos.Y), wanted $wantX,$wantY" (([math]::Abs($pos.X - $wantX) -le 2) -and ([math]::Abs($pos.Y - $wantY) -le 2))
+
+# the app sends mouse and keys without waiting for an answer: they must still be applied in the order sent
+@"
+screen.start {"maxw":1280,"fps":10,"quality":70}
+in.key {"sym":65507,"down":true}
+in.key {"sym":97,"down":true}
+in.key {"sym":97,"down":false}
+in.key {"sym":65507,"down":false}
+!in.text {"text":"first"}
+!in.key {"sym":65293,"down":true}
+!in.key {"sym":65293,"down":false}
+!in.text {"text":"second"}
+!in.key {"sym":65293,"down":true}
+!in.key {"sym":65293,"down":false}
+!in.text {"text":"third"}
+sleep {"ms":1500}
+"@ | Set-Content $req
+& $Probe 127.0.0.1 "@$req" 2>&1 | Out-Null
+$text = if (Test-Path $typed) { [IO.File]::ReadAllText($typed) } else { '(no file)' }
+Check "keys sent without waiting arrive in order: '$($text -replace "`r`n", '\n')'" ($text -eq "first`r`nsecond`r`nthird")
+
+# ---------------------------------------------------------------- speed
+Write-Host "`nSpeed"
+# the pointer moves all the time, so every picture differs from the one before
+$moves = (0..49 | ForEach-Object { "in.move {`"x`":$([math]::Round(0.3 + $_ * 0.008, 4)),`"y`":0.6}`nsleep {`"ms`":40}" }) -join "`n"
+"screen.start {`"maxw`":1280,`"fps`":30,`"quality`":55,`"ack`":true}`nscreen.view {`"mon`":0,`"maxw`":1280,`"fps`":30,`"quality`":55}`n$moves`nscreen.stop" | Set-Content $req
+# 1. an app that asked to confirm pictures and then does not: the agent must hold back, not pile pictures up
+$a = @(& $Probe 127.0.0.1 "@$req" 2>&1 | ForEach-Object { "$_" })
+$held = @($a | Where-Object { $_ -like 'frame *' }).Count
+$r = Answer $a 'screen.start'
+Check "the agent says it paces pictures: acks=$($r.value.acks)" ($r.ok -and $r.value.acks -eq $true)
+Check "unconfirmed pictures are held back: $held sent in 2.5 s of pointer movement" ($held -ge 1 -and $held -le 3)
+# 2. the same with every picture confirmed, as the app does
+$env:FLEET_ACK = '1'
+$a = @(& $Probe 127.0.0.1 "@$req" 2>&1 | ForEach-Object { "$_" })
+Remove-Item Env:FLEET_ACK
+$at = @($a | Where-Object { $_ -like 'frame *' } | ForEach-Object { [int](($_ -split ' at ')[1] -replace ' ms', '') })
+$rate = if ($at.Count -gt 1) { [math]::Round(($at.Count - 1) * 1000 / [math]::Max(1, $at[-1] - $at[0]), 1) } else { 0 }
+$kb = @($a | Where-Object { $_ -like 'frame *' } | ForEach-Object { [int](($_ -split ' ')[4]) } | Measure-Object -Average).Average / 1024
+Check "confirmed pictures flow: $($at.Count) in $([math]::Round(($at[-1] - $at[0]) / 1000.0, 1)) s = $rate a second (asked for 30), about $([math]::Round($kb)) KB each" ($at.Count -ge 20)
+
+# what each step of making a picture costs on this machine
+$env:FLEET_BENCH_SAVE = Join-Path $Out 'bench.jpg'
+$bench = @(& "$dir\fleet-agent.exe" bench 2>&1 | ForEach-Object { "$_" })
+Remove-Item Env:FLEET_BENCH_SAVE
+$bench | ForEach-Object { Write-Host "    $_" }
+$bench | Set-Content (Join-Path $Out 'bench.txt')
+Check 'the speed test ran' ([bool]($bench | Where-Object { $_ -like 'To *' }))
+if ($bench | Where-Object { $_ -like 'Fast reading*not available*' }) { Note 'this machine has no Desktop Duplication: the agent reads the screen the slower way here' }
 
 # closing a program the polite way: the test window
 "proc.kill {`"pid`":$($win.Id)}" | Set-Content $req

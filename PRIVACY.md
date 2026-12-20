@@ -59,7 +59,9 @@ and Accessibility for it. The agent notes when it starts, errors, and when an ap
 app's network address) in the machine's own log: the systemd journal on Linux, `~/Library/Logs/fleet-agent.log` on a
 Mac, `%APPDATA%\fleet-agent\agent.log` on Windows. On Windows the agent keeps its key in `%APPDATA%\fleet-agent`,
 adds itself to the programs that start when you sign in, and adds one Windows Firewall rule that lets other devices
-reach its port (47801); a device still needs the pairing key to get any answer. It records nothing about what you do while connected, and sends nothing anywhere except to the app that is
+reach its port (47801); a device still needs the pairing key to get any answer. While its screen is being watched,
+the Windows agent also notes every half minute how many pictures it made and how long they took (sizes and
+milliseconds, never what was on the screen). It records nothing about what you do while connected, and sends nothing anywhere except to the app that is
 connected to it.
 
 ## Fleet Web (optional, self-hosted)

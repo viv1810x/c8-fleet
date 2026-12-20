@@ -699,7 +699,7 @@ $('m-back').onclick = () => { clearInterval(mTimer); show('list'); load(); };
 $('m-edit').onclick = () => { clearInterval(mTimer); edit(cur); };
 
 // ---------- remote desktop viewer ----------
-const vw = { mons: [], view: 0, shots: {}, pending: {}, canvas: null, ctx: null, bmp: null, rect: null, mods: {}, drag: false, ptrs: new Map(), params: { maxw: 1280, fps: 15, quality: 55 }, busy: false, latest: null, shown: false, d: null };
+const vw = { mons: [], view: 0, shots: {}, pending: {}, canvas: null, ctx: null, bmp: null, rect: null, mods: {}, drag: false, ptrs: new Map(), params: { maxw: 1280, fps: 20, quality: 55 }, busy: false, latest: null, shown: false, d: null };
 const SYM = { esc: 0xff1b, tab: 0xff09, enter: 0xff0d, bksp: 0xff08, del: 0xffff, left: 0xff51, up: 0xff52, right: 0xff53, down: 0xff54, home: 0xff50, end: 0xff57, pgup: 0xff55, pgdn: 0xff56, f5: 0xffc2, f11: 0xffc8 };
 const MODSYM = { ctrl: 0xffe3, alt: 0xffe9, shift: 0xffe1, super: 0xffeb };
 const KEYMAP = { Backspace: 'bksp', Enter: 'enter', Tab: 'tab', Escape: 'esc', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pgup', PageDown: 'pgdn', Delete: 'del', F5: 'f5', F11: 'f11' };
@@ -729,6 +729,8 @@ function vdraw() {
 }
 const inOverview = () => vw.mons.length > 1 && vw.view == null;
 function onFrame(buf) {
+  // tell the agent this picture got here: it then sends only as many as the link carries, so they never queue up and arrive late
+  if (vw.acks && vw.d) invoke('agent_send', { id: vw.d.id, method: 'screen.ack', params: null }).catch(() => {});
   const u8 = buf instanceof ArrayBuffer ? new Uint8Array(buf) : Array.isArray(buf) ? Uint8Array.from(buf) : new Uint8Array(buf.buffer || buf);
   vw.pending[u8[0]] = u8; if (!vw.busy) pump(); // newest picture of each monitor; older ones are skipped
 }
@@ -786,7 +788,9 @@ async function openViewer(d) {
     await invoke('agent_sink', { id: d.id, onFrame: ch });
     const route = await invoke('agent_route', { id: d.id });
     if (route !== 'lan' && !vw.custom) vw.params = { maxw: 960, fps: 10, quality: 40 };
-    const st = await A('screen.start', vw.params);
+    vw.acks = false;
+    const st = await A('screen.start', Object.assign({ ack: true }, vw.params));
+    vw.acks = !!(st && st.acks); // agents before 1.1.1 do not know about this and send as before
     vw.mons = (st && st.mons) || []; vw.view = vw.mons.length > 1 ? (st.view == null ? null : st.view) : 0; setOv(); vdraw();
     if (inOverview()) toast('Tap a screen to open it', 3000, '');
     if (!isMobile()) setTimeout(() => $('v-text').focus(), 100);
@@ -897,7 +901,7 @@ function typeText(t) {
       toast(label, 2000, '');
     };
     const again = async () => { try { await A('screen.stop'); await A('screen.forget'); } catch {} openViewer(vw.d); toast('Choose your screens on that computer', 6000, ''); };
-    sheet('Picture quality', [['Fast (best on slow Wi-Fi)', set(960, 12, 40, 'Fast')], ['Balanced', set(1280, 15, 55, 'Balanced')], ['Sharp', set(1920, 15, 72, 'Sharp')], ['Full size (the screen’s own resolution)', set(3840, 12, 75, 'Full size')], ['Choose which screens to share again', again]], 'Applies right away.');
+    sheet('Picture quality', [['Fast (best on slow Wi-Fi)', set(960, 15, 40, 'Fast')], ['Balanced', set(1280, 20, 55, 'Balanced')], ['Sharp', set(1920, 20, 72, 'Sharp')], ['Full size (the screen’s own resolution)', set(3840, 12, 75, 'Full size')], ['Choose which screens to share again', again]], 'Applies right away.');
   };
 })();
 

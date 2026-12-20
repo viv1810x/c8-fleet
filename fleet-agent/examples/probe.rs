@@ -4,6 +4,8 @@
 // FLEET_KEY=... gives the pairing key (default: this machine's own agent key).
 // FLEET_SAVE_FRAME=file.jpg keeps the newest screen picture received.
 // FLEET_FULL=1 prints long answers whole (they are cut at 1500 characters otherwise).
+// FLEET_ACK=1 confirms every picture received, as the app does (start the screen with "ack":true).
+// A line starting with `!` is sent without waiting for its answer, as the app sends mouse and keys.
 use fleet_proto::{connect, key_from_string, Msg, PORT};
 use std::time::Duration;
 
@@ -18,6 +20,8 @@ async fn main() {
     };
     let key = key_from_string(&std::env::var("FLEET_KEY").unwrap_or_else(|_| std::fs::read_to_string(base.join("fleet-agent").join("key")).unwrap())).unwrap();
     let save = std::env::var_os("FLEET_SAVE_FRAME");
+    let ack = std::env::var_os("FLEET_ACK").is_some();
+    let began = std::time::Instant::now();
 
     // the requests: (method, params)
     let mut reqs: Vec<(String, serde_json::Value)> = vec![];
@@ -44,12 +48,19 @@ async fn main() {
             let until = tokio::time::Instant::now() + Duration::from_millis(params["ms"].as_u64().unwrap_or(500));
             while let Ok(m) = tokio::time::timeout_at(until, rx.recv()).await {
                 if let Ok(Msg::Frame { mon, w, h, jpeg }) = m {
-                    println!("frame monitor {mon} {w}x{h} {} bytes", jpeg.len());
+                    println!("frame monitor {mon} {w}x{h} {} bytes at {} ms", jpeg.len(), began.elapsed().as_millis());
                     if let Some(f) = &save {
                         let _ = std::fs::write(f, &jpeg);
                     }
+                    if ack {
+                        tx.send(&Msg::Req { id: 0, method: "screen.ack".into(), params: serde_json::Value::Null }).await.unwrap();
+                    }
                 }
             }
+            continue;
+        }
+        if let Some(m) = method.strip_prefix('!') {
+            tx.send(&Msg::Req { id: 0, method: m.to_string(), params }).await.unwrap();
             continue;
         }
         tx.send(&Msg::Req { id, method: method.clone(), params }).await.unwrap();
@@ -65,9 +76,12 @@ async fn main() {
                     break;
                 }
                 Msg::Frame { mon, w, h, jpeg } => {
-                    println!("frame monitor {mon} {w}x{h} {} bytes", jpeg.len());
+                    println!("frame monitor {mon} {w}x{h} {} bytes at {} ms", jpeg.len(), began.elapsed().as_millis());
                     if let Some(f) = &save {
                         let _ = std::fs::write(f, &jpeg);
+                    }
+                    if ack {
+                        tx.send(&Msg::Req { id: 0, method: "screen.ack".into(), params: serde_json::Value::Null }).await.unwrap();
                     }
                 }
                 _ => {}

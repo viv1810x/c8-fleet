@@ -359,6 +359,12 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        // how long each step of making a screen picture takes on this PC (for finding out why it is slow)
+        #[cfg(windows)]
+        Some("bench") => {
+            win::real_pixels();
+            screen::bench();
+        }
         #[cfg(windows)]
         Some("firewall-remove") => {
             win::firewall(false);

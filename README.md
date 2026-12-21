@@ -2,6 +2,7 @@
 
 One app for all your computers and servers. See what is online, **see and control the screen**, open a terminal,
 wake a sleeping PC, and reach power, sound, files and running programs, from your phone, your computer or a browser.
+It also watches and runs your **3D printers**: the print, its layers, the camera and the printer's storage.
 
 - Apps for **Android**, **Linux**, **Mac** and **Windows**, with the same design on all of them.
 - **Fleet Web**: the same app in a browser (iPhone, tablet, any computer), hosted on your own machine.
@@ -36,6 +37,44 @@ play, pause and skip its music, change its volume and make it ring.
 On Linux the screen needs a Wayland desktop with PipeWire and GStreamer (`gst-launch-1.0` with the `pipewiresrc` and `jpegenc`
 plugins). The desktop asks once whether to allow screen sharing and remembers the answer. Everything else works on any
 Linux with systemd, including servers with no desktop.
+
+## 3D printers
+
+The **Printers** tab lists your 3D printers. For each one:
+
+| Area | What you can do |
+| --- | --- |
+| The print | Progress, layer, time so far and time left, temperatures. Pause, go on, cancel |
+| The model | The print drawn from its G-code, up to the layer being printed, in 3D or seen from above. Any file on the printer can be looked at before printing it |
+| Camera | The printer's own camera, a camera address you enter, or a USB camera plugged into a Linux computer that runs Fleet Agent |
+| Files | The printer's storage: browse it, send a file from this phone or computer (and print it at once if you like), start a stored file, delete |
+
+**Adding a printer.** Open the Printers tab and tap *Find my printer*. Fleet looks on your network and lists what it
+finds; one tap adds it. A key is only asked for where the printer wants one, and Fleet says where to find it (for
+OctoPrint you just press *Allow* on OctoPrint's own page). A printer can also be added by typing its address.
+
+**Away from home.** A printer is reached directly on its network. When this device is somewhere else, Fleet goes
+through one of your computers that runs Fleet Agent 1.2 or newer on the printer's network. Fleet looks for such a
+computer by itself when you add a printer; it can be changed under the printer's *Edit*.
+
+**A USB camera.** Plug it into a Linux computer that runs Fleet Agent and has `ffmpeg` (or GStreamer) installed,
+then pick it under the printer's *Edit*, *Camera*.
+
+**Which printers.** Fleet can be used with printers that speak one of these four:
+
+| The printer runs | Notes | How it was checked |
+| --- | --- | --- |
+| Klipper with Moonraker (the software behind Mainsail and Fluidd) | | Against the real Moonraker, with a stand-in for Klipper |
+| OctoPrint | Also the way to use a printer that has no network of its own: connect it to an OctoPrint server | Against the real OctoPrint 2.0 with its virtual printer |
+| PrusaLink | Binary G-code (`.bgcode`) can be sent and printed, but its model is not drawn yet | Against a stand-in written from Prusa's description of PrusaLink |
+| Elegoo's network protocol SDCP, version 3 | Centauri Carbon and recent resin printers such as Saturn 4 Ultra and Mars 5 Ultra. Resin prints have no path to draw, so they show the layer count only. Cameras that only offer RTSP are not shown | Against a stand-in written from the protocol's description |
+
+**No real printer was used to check any of this.** The first times you start, pause or cancel a print from Fleet,
+stay near the printer. Not covered yet: Bambu Lab, Creality and Anycubic printers with their own software, Elegoo
+printers with older network software, and USB cameras on Mac and Windows computers.
+
+Tests: `packaging/test-printers.sh` checks every request against pretend printers (`packaging/printer-sim.py`), and
+`packaging/test-printer-ui.sh` drives the real page in a headless Chrome against them, directly and through an agent.
 
 ## Install
 
@@ -223,3 +262,9 @@ notice stays with it. It comes with no warranty.
 ## Credits
 
 Fleet builds on open-source software, listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Names of other products
+
+Fleet is an independent project. It is not made, supported or endorsed by the makers of any printer, printer
+software or other product named here; their names are used only to say what Fleet can be used with, and belong to
+their owners. Fleet uses none of their logos or code. [OctoPrint is a registered trademark](https://octoprint.org).

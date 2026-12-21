@@ -309,7 +309,7 @@ class H(BaseHTTPRequestHandler):
 # ---------------------------------------------------------------- Moonraker
 
 class Moonraker(H):
-    name = 'voron-sim'
+    name = 'klipper-sim'
 
     def route(self, m):
         P, p = self.P, self.p
@@ -479,6 +479,8 @@ class OctoPrint(H):
             d = self.json()
             what = {'pause': d.get('action', 'toggle'), 'cancel': 'cancel'}.get(d.get('command'), '')
             return self.out(204) if P.job(what) else self.out(409, {'error': 'Printer is not operational or not printing'})
+        if p == '/api/printerprofiles':
+            return self.out(200, {'profiles': {'_default': {'id': '_default', 'name': 'Bench printer', 'model': 'Bench', 'default': True, 'current': True}}})
         if p == '/api/settings':
             cam = {'webcamEnabled': True, 'streamUrl': self.here() + '/webcam/?action=stream', 'snapshotUrl': 'http://127.0.0.1:1/?action=snapshot', 'flipH': False, 'flipV': False, 'rotate90': False}
             return self.out(200, {'webcam': cam if P.camera else {'webcamEnabled': False, 'streamUrl': '', 'snapshotUrl': ''}})
@@ -768,7 +770,7 @@ def main():
     ap.add_argument('--samples', default='', metavar='DIR')
     ap.add_argument('--spread', action='store_true', help='one address each, as on a real network: Klipper 127.0.0.1, OctoPrint 127.0.0.2, Prusa 127.0.0.3, Elegoo 127.0.0.4')
     ap.add_argument('--host', default='127.0.0.1', help='the address to listen on (without --spread)')
-    ap.add_argument('--name', default='voron-sim', help='what the Klipper printer calls itself')
+    ap.add_argument('--name', default='klipper-sim', help='what the Klipper printer calls itself')
     a = ap.parse_args()
     at = (lambda n: '127.0.0.%d' % n) if a.spread else (lambda n: a.host)
     make_frames()

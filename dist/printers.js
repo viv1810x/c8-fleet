@@ -25,8 +25,8 @@ const fmtWhen = (t) => { if (!t) return ''; const d = new Date(t * 1000), now = 
 // What went wrong, in words. Requests that went through a computer at home fail in that computer's words.
 function perr(e, d) {
   const s = String((e && e.message) || e || '');
+  if (/unknown (request|method)|printer\.call/i.test(s)) return 'That computer runs an older Fleet Agent. Update Fleet Agent on it (1.2 or newer) to reach printers through it.';
   if (s.startsWith('AGENT:')) return agentErr(s, d && devices.find((x) => x.id === d.via));
-  if (/unknown method|printer\.call/i.test(s)) return 'That computer runs an older Fleet Agent. Update Fleet Agent on it to reach printers through it.';
   return s.length > 260 ? s.slice(0, 260) + '…' : s || 'Something went wrong';
 }
 
@@ -65,6 +65,18 @@ function pSnap(d) {
   return PR(d, 'snap');
 }
 
+// Other people's names are used only to say what Fleet can be used with. OctoPrint's trademark policy asks for
+// this exact line, linked to its site, wherever its name is shown (https://octoprint.org/trademark/).
+function pMarks(octoOnly) {
+  const el = document.createElement('div'); el.className = 'pmarks';
+  el.append(octoOnly ? 'Fleet can be used with OctoPrint. It is an independent app, not made or supported by the OctoPrint project. '
+    : 'Fleet can be used with printers that run Klipper (through Moonraker), OctoPrint or PrusaLink, and with Elegoo printers. It is an independent app, not made, supported or endorsed by any of them; their names belong to their owners. ');
+  const a = document.createElement('a'); a.textContent = 'OctoPrint is a registered trademark'; a.href = 'https://octoprint.org'; a.target = '_blank'; a.rel = 'noopener';
+  a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); invoke('open_url', { url: 'https://octoprint.org' }).catch(() => {}); };
+  el.append(a, '.');
+  return el;
+}
+
 // ---------- the list ----------
 const pBusy = (st) => !!st && (st.state === 'printing' || st.state === 'paused');
 function pLine(d, st) {
@@ -99,15 +111,17 @@ function managePrinter(d) {
 }
 
 // ---------- small panels ----------
-// A panel in the bottom sheet that this file fills itself. Returns the panel; `closed()` tells whether it is still up.
+// A panel in the bottom sheet that this file fills itself. `open()` tells whether it is still the one on screen
+// (not cancelled, and not replaced by another sheet), so that whatever was waiting behind it can stop.
 function pPanel(title, sub) {
   const p = $('panel'); p.textContent = ''; const mark = {}; p._mark = mark;
   const h = document.createElement('h3'); h.textContent = title; p.appendChild(h);
   const s = document.createElement('div'); s.className = 'sub'; s.textContent = sub || ''; s.hidden = !sub; p.appendChild(s);
   const body = document.createElement('div'); body.className = 'pbody'; p.appendChild(body);
+  const foot = document.createElement('div'); p.appendChild(foot);
   const x = document.createElement('button'); x.textContent = 'Cancel'; x.className = 'cancel'; x.onclick = () => ($('sheet').hidden = true); p.appendChild(x);
   $('sheet').hidden = false;
-  return { body, sub: (t) => { s.textContent = t; s.hidden = !t; }, title: (t) => (h.textContent = t), open: () => !$('sheet').hidden && p._mark === mark, close: () => { if (p._mark === mark) $('sheet').hidden = true; },
+  return { body, foot, sub: (t) => { s.textContent = t; s.hidden = !t; }, title: (t) => (h.textContent = t), open: () => !$('sheet').hidden && p._mark === mark && h.isConnected, close: () => { if (p._mark === mark && h.isConnected) $('sheet').hidden = true; },
     button: (label, fn, icon, cls) => { const b = document.createElement('button'); if (cls) b.className = cls; b.innerHTML = (icon ? ico(icon) : '') + '<span></span>'; b.querySelector('span').textContent = label; b.onclick = fn; body.appendChild(b); return b; },
     wait: (t) => { body.innerHTML = '<div class="pwait"><div class="spin"></div><span></span></div>'; body.querySelector('span').textContent = t; } };
 }
@@ -117,7 +131,7 @@ function pPanel(title, sub) {
 async function addPrinterFlow(viaId) {
   const via = viaId ? devices.find((x) => x.id === viaId) : null;
   const pn = pPanel('Add a printer', via ? 'Looking from ' + pName(via) + '…' : 'Looking for printers on this network…');
-  pn.wait('This takes a few seconds.');
+  pn.wait('This takes a few seconds.'); pn.foot.appendChild(pMarks(false));
   let found = [], why = '';
   try { found = (await (via ? pVia(via.id, {}, 'discover') : pLocal({}, 'discover'))).found || []; } catch (e) { why = perr(e, { via: viaId }); }
   if (!pn.open()) return;
@@ -125,8 +139,8 @@ async function addPrinterFlow(viaId) {
   pn.sub(found.length ? 'Tap a printer to add it.' : why || 'No printer answered. It may be off, on another network, or of a kind Fleet does not know yet.');
   for (const f of found) {
     const have = devices.some((x) => isPrinter(x) && x.printer === f.printer && x.host === f.host);
-    const b = pn.button(f.name || f.host, () => { if (!have) addFound(f, viaId); }, 'printer', 'prow2' + (have ? ' have' : ''));
-    const s = document.createElement('small'); s.textContent = (PKIND[f.printer] || 'Printer') + (f.model && f.model !== PKIND[f.printer] ? ' ' + f.model : '') + ' · ' + f.host + (have ? ' · already added' : ''); b.querySelector('span').appendChild(s);
+    const b = pn.button(f.name || 'Printer at ' + f.host, () => { if (!have) addFound(f, viaId); }, 'printer', 'prow2' + (have ? ' have' : ''));
+    const s = document.createElement('small'); s.textContent = (PKIND[f.printer] || 'Printer') + (f.model && f.model !== PKIND[f.printer] ? ' ' + f.model : '') + (f.name ? ' · ' + f.host : '') + (have ? ' · already added' : ''); b.querySelector('span').appendChild(s);
   }
   pn.button('Enter the address by hand', () => addByAddress(viaId), 'edit');
   if (!via) { const ag = pAgents(); if (ag.length) pn.button('Look from one of my computers', () => sheet('Look from which computer?', ag.map((a) => [pName(a), () => addPrinterFlow(a.id), '', 'monitor']), 'For a printer on another network than this device, for example when you are away from home. The computer needs Fleet Agent 1.2 or newer.'), 'monitor'); }
@@ -137,17 +151,18 @@ function addByAddress(viaId) {
     const pn = pPanel('Add a printer', 'Asking ' + host + ' what it is…'); pn.wait('One moment.');
     try { const f = await (viaId ? pVia(viaId, {}, 'probe', { host }) : pLocal({}, 'probe', { host })); if (pn.open()) addFound(f, viaId); }
     catch (e) { pn.close(); toast(perr(e, { via: viaId }), 8000); }
-  }, { sub: 'The address is on the printer’s screen, usually under Network or Wi-Fi. Klipper, OctoPrint, Prusa and Elegoo printers are recognised.' });
+  }, { sub: 'The address is on the printer’s screen, usually under Network or Wi-Fi.' });
 }
 async function addFound(f, viaId) {
   if (f.unsupported) { $('sheet').hidden = true; return toast(f.unsupported, 9000); }
-  const dev = { id: '', name: f.name || PKIND[f.printer] || 'Printer', host: f.host, kind: 'Printer', group: 'printer', ssh: false, printer: f.printer, printerPort: f.port || 0, printerKey: '', printerId: f.id || '', cam: '', camVia: '', via: viaId || '' };
+  const dev = { id: '', name: f.name || '3D printer', host: f.host, kind: 'Printer', group: 'printer', ssh: false, printer: f.printer, printerPort: f.port || 0, printerKey: '', printerId: f.id || '', cam: '', camVia: '', via: viaId || '' };
   const how = viaId ? 'via' : 'direct';
   const finish = async (key) => {
     dev.printerKey = key || '';
     const pn = pPanel('Adding ' + dev.name, ''); pn.wait('Checking that it answers…');
     let st = null;
     try { st = await PR(dev, 'status', null, how); } catch (e) { st = { online: false, msg: perr(e, dev) }; }
+    if (!pn.open()) return;
     if (st && st.needsKey) { pn.close(); toast(st.msg || 'The printer did not accept that key.', 7000); return needKey(st.msg); }
     if (!st || st.online === false) { pn.close(); return toast((st && st.msg) || 'The printer did not answer.', 8000); }
     if (st.name && !f.name) dev.name = st.name;
@@ -169,8 +184,8 @@ async function addFound(f, viaId) {
 }
 // OctoPrint hands out a key itself once "Allow" is pressed on its page.
 async function octoKey(dev, how, done) {
-  const pn = pPanel('Allow Fleet in OctoPrint', 'Asking OctoPrint…'); pn.wait('One moment.');
-  const paste = () => ask('OctoPrint API key', [['Key', '', 'text', 'password']], 'Use this key', ([k]) => (k ? done(k) : toast('Paste the key first', 3000, '')), { sub: 'In OctoPrint: Settings, Application Keys. Make one for Fleet and paste it here.' });
+  const pn = pPanel('Allow Fleet in OctoPrint', 'Asking OctoPrint…'); pn.wait('One moment.'); pn.foot.appendChild(pMarks(true));
+  const paste = () => { ask('OctoPrint API key', [['Key', '', 'text', 'password']], 'Use this key', ([k]) => (k ? done(k) : toast('Paste the key first', 3000, '')), { sub: 'In OctoPrint: Settings, Application Keys. Make one for Fleet and paste it here.' }); $('panel').appendChild(pMarks(true)); };
   let t;
   try { t = await PR(dev, 'auth_begin', null, how); } catch (e) { if (!pn.open()) return; pn.close(); toast(perr(e, dev), 8000); return paste(); }
   if (!pn.open()) return;
@@ -199,7 +214,7 @@ async function findVia(d) {
 
 // ---------- the printer's settings ----------
 function editPrinter(d) {
-  const pn = pPanel(pName(d), (PKIND[d.printer] || 'Printer') + ' printer');
+  const pn = pPanel(pName(d), (PKIND[d.printer] || 'Printer') + ' printer'); if (d.printer === 'octoprint') pn.foot.appendChild(pMarks(true));
   const field = (label, value, ph, type) => { const l = document.createElement('label'); l.className = 'pf'; l.innerHTML = '<span></span>'; l.firstChild.textContent = label; const i = document.createElement('input'); i.value = value || ''; i.placeholder = ph || ''; if (type) i.type = type; i.autocapitalize = 'none'; i.autocomplete = 'off'; l.appendChild(i); pn.body.appendChild(l); return i; };
   const choice = (label, opts, value) => { const l = document.createElement('label'); l.className = 'pf'; l.innerHTML = '<span></span>'; l.firstChild.textContent = label; const s = document.createElement('select'); for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); } s.value = value; l.appendChild(s); pn.body.appendChild(l); return s; };
   const name = field('Name', d.name, 'Workshop printer'), host = field('Address', d.host, '192.168.1.50');
@@ -216,7 +231,7 @@ function editPrinter(d) {
   const via = choice('Away from home, go through', [['', 'Nothing'], ...pAgents().map((a) => [a.id, pName(a)])], d.via && devices.some((x) => x.id === d.via) ? d.via : '');
   const vnote = document.createElement('div'); vnote.className = 'pnote2'; vnote.textContent = 'A computer with Fleet Agent on the printer’s network. Fleet uses it when this device cannot reach the printer itself.'; pn.body.appendChild(vnote);
   const save = document.createElement('button'); save.className = 'go'; save.textContent = 'Save'; pn.body.appendChild(save);
-  pn.button('Remove this printer', () => sheet('Remove ' + pName(d) + '?', [['Remove', async () => { await invoke('delete_device', { id: d.id }); delete pstat[d.id]; show('list'); load(); }, 'danger', 'trash']], 'This only removes it from Fleet. Nothing on the printer changes.'), 'trash', 'danger');
+  pn.button('Remove this printer', () => sheet('Remove ' + pName(d) + '?', [['Remove', async () => { try { await invoke('delete_device', { id: d.id }); } catch (e) { return toast(nice(e)); } delete pstat[d.id]; delete proute[d.id]; show('list'); load(); }, 'danger', 'trash']], 'This only removes it from Fleet. Nothing on the printer changes.'), 'trash', 'danger');
   save.onclick = async () => {
     if (!host.value.trim()) return toast('Enter the printer’s address first');
     const dev = { ...d, name: name.value.trim(), host: host.value.trim(), printerKey: key ? key.value.trim() : '', via: via.value };
@@ -369,6 +384,8 @@ function openPrinter(d) {
       return fails > 3 ? 10000 : 2500;
     }
   }
+
+  if (d.printer === 'octoprint') secs.print.appendChild(pMarks(true));
 
   // ---- the printer's storage ----
   secTarget = secs.files;

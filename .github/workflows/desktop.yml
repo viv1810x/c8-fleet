@@ -42,6 +42,10 @@ jobs:
           rustup default stable
           if [ "$RUNNER_OS" = macOS ]; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
 
+      - name: Printer module tests
+        shell: bash
+        run: cargo test --manifest-path fleet-printers/Cargo.toml
+
       - name: Build Fleet Agent for Windows
         if: runner.os == 'Windows'
         shell: bash

@@ -19,6 +19,8 @@ All of this is stored only on the device where you entered it, in the app's priv
 | SSH details: port, username, and the password or private key **if you choose to save them** | To open a terminal without asking each time | `devices.json` |
 | SSH host-key fingerprint of each machine | To warn you if a machine's identity changes | `devices.json` |
 | Fleet Agent pairing key of each machine | To prove to the machine that this app may control it | `devices.json` |
+| Your 3D printers: name, address, kind, the key or password the printer wants, and which camera to show | To show and control them | `devices.json` |
+| A file on its way to a printer, and for Elegoo printers the last 12 G-code files sent (they cannot hand a file back, and Fleet needs it to draw the model) | To send it, and to draw the print | The app's cache folder; on a computer that passes it on, Fleet Agent's folder |
 | Phone and computer pairing: the other device's name, its addresses and the secret the two share | To keep the phone and the computer connected | `desktop.json` on the phone, `phones.json` on the computer |
 | Your look: theme, accent, machine colours, whether you saw the introduction | Preferences | the app's local storage |
 
@@ -35,10 +37,13 @@ Fleet only ever talks to **your own devices**: the machines you added and the co
 | App → your machine (Fleet Agent) | Your requests (screen, mouse and keyboard, power, sound, brightness, files, programs) and the answers, including the live picture of that machine's screen and any file you download | Encrypted end to end (Noise protocol, ChaCha20-Poly1305) with the pairing key from the QR code |
 | App → your machine (SSH) | The terminal session, your SSH username and password or key | SSH's own encryption |
 | App → your network | A Wake-on-LAN packet with the machine's MAC address; a connection test to see whether a machine is online | Local network only |
+| App → your 3D printer | Your requests (state, files, start, pause, cancel), the files you send, the printer's key or password, and back: its state, file list, G-code and camera pictures | **Not encrypted**: printers speak plain HTTP on the local network, and Fleet speaks it with them. Local network only |
+| App → your computer (Fleet Agent) → your 3D printer | The same, when the printer is reached through one of your computers (away from home, or for its USB camera). The printer's key travels with each request and is not kept by the agent | Encrypted end to end up to that computer; plain HTTP from there to the printer on its local network |
+| App → your network, when you tap *Find my printer* | A question to every address of your home network (the one this device is on) on the ports printers use, and one broadcast packet that Elegoo printers answer | Local network only; Fleet does not look on networks that are not private |
 | Phone → your paired computer | Phone model, battery level and charging state, media volume, what is playing (title, artist, app) and whether the phone is ringing | Encrypted link, key made when pairing |
 | Phone → your paired computer | **Your notifications** (app name, title, text), only if you turn this on and grant Notification access. Ongoing and private notifications are skipped. Shown on the computer and not stored | Same encrypted link |
-| Phone → your paired computer | The machines you added on the phone (without SSH passwords or SSH keys), so the computer app lists them too; the phone's network address | Same encrypted link |
-| Computer → your paired phone | The computer's name, its machine list (without passwords or keys), text you choose to send to the phone, and play / pause / volume / ring requests | Encrypted |
+| Phone → your paired computer | The machines and printers you added on the phone (without SSH passwords, SSH keys or printer keys), so the computer app lists them too; the phone's network address | Same encrypted link |
+| Computer → your paired phone | The computer's name, its machine and printer list (without passwords or keys), text you choose to send to the phone, and play / pause / volume / ring requests | Encrypted |
 
 Away from home, Fleet reaches a machine through **Tailscale**, if you installed it on both devices. Tailscale is a
 separate product with its own privacy policy; Fleet's traffic inside it is still encrypted end to end by Fleet.
@@ -63,6 +68,10 @@ reach its port (47801); a device still needs the pairing key to get any answer. 
 the Windows agent also notes every half minute how many pictures it made and how long they took (sizes and
 milliseconds, never what was on the screen). It records nothing about what you do while connected, and sends nothing anywhere except to the app that is
 connected to it.
+
+Since 1.2 the agent can also talk to 3D printers on its network for a connected app (state, files, sending a file,
+start, pause, cancel, the camera), look for printers on its network when the app asks, and read a USB camera
+plugged into its computer when the app asks for a picture. It does this only on request and keeps no printer keys.
 
 ## Fleet Web (optional, self-hosted)
 

@@ -457,4 +457,6 @@ body.mouse #v-canvas{cursor:crosshair}
 .panel .pf>span{display:block;font-size:12.5px;color:var(--tx3);margin:8px 4px 5px;font-weight:600}
 .panel .pf input{margin-bottom:0}
 .panel .pf select{display:block;width:100%;background:var(--s2);border-radius:12px;padding:14px;text-align:left;direction:ltr;border:1px solid transparent}
+.pmarks{font-size:12px;color:var(--tx3);line-height:1.45;margin:14px 4px 2px}.pmarks a{color:inherit;text-decoration:underline;cursor:pointer}
+.tsec>.pmarks{grid-column:1/-1;margin:2px 4px}.panel .pmarks{margin:12px 4px 0}
 .panel .pnote2{font-size:13px;color:var(--tx3);margin:6px 4px 4px;line-height:1.4}

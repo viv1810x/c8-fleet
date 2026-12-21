@@ -1,6 +1,6 @@
 [package]
 name = "fleet-proto"
-version = "1.1.1"
+version = "1.2.0"
 edition = "2021"
 license = "MIT"
 description = "Wire protocol shared by Fleet Agent and the Fleet app: Noise-encrypted framed messages"

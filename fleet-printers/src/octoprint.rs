@@ -100,6 +100,17 @@ impl Octo {
     fn post(&self, path: &str, body: Value) -> Result<(), String> {
         self.h.json("POST", path, Some(&body)).map(|_| ()).map_err(|f| self.say(f))
     }
+
+    /// What the printer is called in OctoPrint (the name of its printer profile), if it was given a name of its own.
+    fn name(&self) -> Option<String> {
+        let v = cached(&format!("{}|name", self.tag), 3600, || {
+            let all = self.h.json("GET", "/api/printerprofiles", None).unwrap_or(Value::Null);
+            let list: Vec<&Value> = all["profiles"].as_object().map(|m| m.values().collect()).unwrap_or_default();
+            let cur = list.iter().find(|p| p["current"] == true).or_else(|| list.iter().find(|p| p["default"] == true)).or(list.first());
+            Ok(json!(cur.and_then(|p| p["name"].as_str()).unwrap_or("")))
+        });
+        v.ok().and_then(|v| v.as_str().map(|s| s.trim().to_string())).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("default"))
+    }
 }
 
 impl Driver for Octo {
@@ -140,14 +151,18 @@ impl Driver for Octo {
                 temps.push(json!({"name": n, "actual": num(&t[k]["actual"]), "target": num(&t[k]["target"])}));
             }
         }
-        Ok(json!({
+        let mut st = json!({
             "online": true, "state": state, "stateText": state_text, "msg": msg,
             "file": name, "path": path, "progress": if state == "finished" { 1.0 } else { (completion / 100.0).clamp(0.0, 1.0) },
             "elapsed": num(&prog["printTime"]) as u64, "left": num(&prog["printTimeLeft"]) as u64,
             "layer": 0, "layers": 0,
             "filePos": prog["filepos"].as_u64().unwrap_or(0), "fileSize": file["size"].as_u64().unwrap_or(0),
             "temps": temps, "caps": caps(),
-        }))
+        });
+        if let Some(n) = self.name() {
+            st["name"] = json!(n);
+        }
+        Ok(st)
     }
 
     fn files(&self, path: &str) -> R {

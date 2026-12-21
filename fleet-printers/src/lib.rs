@@ -6,10 +6,12 @@
 //! Agent on another machine at home.
 //!
 //! Printers are reached the way their own software reaches them, on the local network:
-//!   moonraker  Klipper printers (Elegoo Neptune 4 family, Creality, Sovol, QIDI, Voron and others)
-//!   octoprint  any printer behind OctoPrint
-//!   prusalink  Prusa MK4, MINI, XL, Core One
-//!   sdcp       Elegoo's own protocol (Centauri Carbon, Saturn and Mars printers with a network port)
+//!   moonraker  printers that run Klipper, through Moonraker
+//!   octoprint  any printer connected to an OctoPrint server
+//!   prusalink  printers that run PrusaLink
+//!   sdcp       Elegoo printers that speak SDCP, version 3
+//!
+//! Written from the published descriptions of those interfaces; none of their code is used here.
 //!
 //! Everything here blocks: call it from a thread that may wait (spawn_blocking).
 use serde_json::{json, Value};

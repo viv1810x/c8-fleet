@@ -86,7 +86,7 @@ function render() {
     const pc = tab === 'pc', pr = tab === 'printer';
     $('eico').innerHTML = ico(pr ? 'printer' : pc ? 'monitor' : 'server');
     $('etitle').textContent = pr ? 'No printers yet' : pc ? 'No computers yet' : 'No servers yet';
-    $('etext').textContent = pr ? 'Fleet looks for 3D printers on your network: Klipper, OctoPrint, Prusa and Elegoo. Turn the printer on first.' : 'On the machine, run fleet-qr --link in a terminal. Then add it here.';
+    $('etext').textContent = pr ? 'Fleet finds the 3D printers on your network and shows the print, its layers and the camera. Turn the printer on first.' : 'On the machine, run fleet-qr --link in a terminal. Then add it here.';
     $('ecta').textContent = pr ? 'Find my printer' : pc ? 'Add a computer' : 'Add a server';
     $('ecta').onclick = addFlow;
     $('add').hidden = true;
@@ -112,6 +112,7 @@ function render() {
     c.onclick = () => tap(d);
     box.appendChild(c);
   }
+  if (tab === 'printer' && mine.some((d) => d.printer === 'octoprint')) box.appendChild(pMarks(true));
 }
 async function wake(d) {
   try { await invoke('wake', { mac: d.mac }); toast('Wake signal sent to ' + (d.name || d.host) + '. Give it a minute.', 4000, ''); } catch (e) { toast(nice(e)); }

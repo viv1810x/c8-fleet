@@ -76,7 +76,15 @@ pub fn merge_devices(app: &AppHandle, incoming: Vec<serde_json::Value>) -> (usiz
     let st = app.state::<AppState>();
     let _g = st.lock.lock().unwrap();
     let mut list = st.read();
-    let mine = link::local_ips();
+    let (added, updated) = merge_into(&mut list, incoming, &link::local_ips());
+    if added + updated > 0 {
+        let _ = st.write(&list);
+    }
+    (added, updated)
+}
+
+/// The merging itself: `mine` are this computer's own addresses (it does not list itself).
+fn merge_into(list: &mut Vec<Device>, incoming: Vec<serde_json::Value>, mine: &[String]) -> (usize, usize) {
     let norm = |h: &str| h.trim().to_lowercase();
     let (mut added, mut updated) = (0, 0);
     for mut v in incoming {
@@ -139,10 +147,53 @@ pub fn merge_devices(app: &AppHandle, incoming: Vec<serde_json::Value>) -> (usiz
             }
         }
     }
-    if added + updated > 0 {
-        let _ = st.write(&list);
-    }
     (added, updated)
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn printers_and_computers_from_a_phone() {
+        let mut list: Vec<Device> = Vec::new();
+        let mine = vec!["192.168.1.10".to_string()];
+        let phone = vec![
+            json!({"id": "p1", "name": "Workshop PC", "host": "192.168.1.20", "kind": "Linux", "group": "pc", "agentKey": "k1", "agentPort": 47801}),
+            json!({"id": "p2", "name": "Garage printer", "host": "192.168.1.50", "kind": "Printer", "group": "printer", "printer": "moonraker", "via": "p1", "camVia": "p1", "cam": "/dev/video0"}),
+            json!({"id": "p3", "name": "Desk printer", "host": "192.168.1.51", "kind": "Printer", "group": "printer", "printer": "octoprint", "printerPort": 5000}),
+            json!({"id": "p4", "name": "This computer", "host": "192.168.1.10", "kind": "Linux", "group": "pc"}),
+        ];
+        assert_eq!(merge_into(&mut list, phone.clone(), &mine), (3, 0), "one computer and two printers are new; this computer is not listed");
+        let garage = list.iter().find(|d| d.name == "Garage printer").unwrap();
+        assert_eq!((garage.printer.as_str(), garage.group.as_str(), garage.cam.as_str()), ("moonraker", "printer", "/dev/video0"));
+        assert!(garage.via.is_empty() && garage.cam_via.is_empty(), "the phone's own numbering of machines means nothing here");
+        assert!(list.iter().all(|d| !d.id.is_empty() && !d.id.starts_with('p')), "everything gets an id of its own");
+
+        // the same list again changes nothing
+        assert_eq!(merge_into(&mut list, phone, &mine), (0, 0));
+        assert_eq!(list.len(), 3);
+
+        // a key the phone has and this computer lacks is filled in; an existing one is left alone
+        let with_key = vec![json!({"name": "Desk printer", "host": "192.168.1.51", "printer": "octoprint", "printerKey": "abc"})];
+        assert_eq!(merge_into(&mut list, with_key, &mine), (0, 1));
+        let other_key = vec![json!({"name": "Desk printer", "host": "192.168.1.51", "printer": "octoprint", "printerKey": "zzz"})];
+        assert_eq!(merge_into(&mut list, other_key, &mine), (0, 0));
+        assert_eq!(list.iter().find(|d| d.name == "Desk printer").unwrap().printer_key, "abc");
+
+        // a printer and a computer at the same address are two things; another kind of printer there is new too
+        let same_host = vec![
+            json!({"name": "Pi", "host": "192.168.1.51", "kind": "Linux", "group": "server", "sshPort": 22}),
+            json!({"name": "Desk printer with Klipper", "host": "192.168.1.51", "printer": "moonraker"}),
+        ];
+        assert_eq!(merge_into(&mut list, same_host, &mine), (2, 0));
+        assert_eq!(list.len(), 5);
+        // and a printer is never taken for a computer with the same agent key or address
+        let pc_again = vec![json!({"name": "Workshop PC", "host": "192.168.1.20", "agentKey": "k1", "agentPort": 47801, "mac": "aa:bb:cc:dd:ee:ff"})];
+        assert_eq!(merge_into(&mut list, pc_again, &mine), (0, 1));
+        assert_eq!(list.iter().filter(|d| d.name == "Workshop PC").count(), 1);
+    }
 }
 
 #[tauri::command]

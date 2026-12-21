@@ -46,11 +46,13 @@ depend on). The exact versions are in each `Cargo.lock`; run `cargo tree` in a c
 | aws-lc-rs / ring | Cryptography for SSH | ISC, Apache-2.0, OpenSSL-style (see each crate) |
 | serde, serde_json | Reading and writing JSON | MIT or Apache-2.0 |
 | axum, hyper, tower | Fleet Web's HTTP server | MIT |
-| tiny_http, ureq | Phone-to-computer pairing | MIT or Apache-2.0 |
+| tiny_http, ureq | Phone-to-computer pairing; talking to 3D printers | MIT or Apache-2.0 |
+| tungstenite | The WebSocket link to Elegoo printers | MIT or Apache-2.0 |
+| md5 | Checksums that Elegoo printers and PrusaLink's sign-in ask for | MIT or Apache-2.0 |
 | qrcode | QR codes | MIT or Apache-2.0 |
 | zbus, ashpd | Talking to the Linux desktop (screen sharing, power, media) | MIT |
 | windows (Microsoft's Rust bindings) | Talking to Windows in Fleet Agent for Windows | MIT or Apache-2.0 |
-| jpeg-encoder | Packing screen pictures in Fleet Agent for Windows | MIT or Apache-2.0, and the IJG licence |
+| jpeg-encoder | Packing screen pictures in Fleet Agent for Windows, and the pictures of a print's model | MIT or Apache-2.0, and the IJG licence |
 | uuid, base64, libc, getrandom | Utilities | MIT or Apache-2.0 |
 | AndroidX libraries, Kotlin standard library | The Android app | Apache-2.0 |
 | Google ML Kit barcode scanning (through Google Play services) | Reading QR codes on Android | Google's ML Kit terms |
@@ -58,7 +60,22 @@ depend on). The exact versions are in each `Cargo.lock`; run `cargo tree` in a c
 At run time Fleet Agent uses programs already on the machine: GStreamer and PipeWire (screen picture), systemd,
 and the desktop's portals. They are not shipped with Fleet.
 
-Fleet Agent for Windows is based in part on the work of the Independent JPEG Group (through jpeg-encoder).
+For a USB camera at a printer, Fleet Agent uses `ffmpeg` or GStreamer if they are installed. They are not shipped
+with Fleet either.
+
+Fleet's programs are based in part on the work of the Independent JPEG Group (through jpeg-encoder).
+
+## Names of other products
 
 Fleet is not affiliated with or endorsed by Tailscale, Google, GitHub or any of the projects above. Their names are
 used only to say what Fleet works with.
+
+The same goes for 3D printers. Fleet talks to printers through the network interfaces their software offers
+(Moonraker for Klipper, OctoPrint, PrusaLink, and Elegoo's SDCP). It was written from the published descriptions of
+those interfaces and contains none of their code, logos or artwork. Fleet is not made, supported or endorsed by the
+Klipper, Moonraker, Mainsail, Fluidd or OctoPrint projects, by Prusa Research, by Elegoo, or by any other printer
+maker; those names belong to their owners and are used only to say what Fleet can be used with.
+
+[OctoPrint is a registered trademark](https://octoprint.org) of Gina Häußge. Its
+[trademark policy](https://octoprint.org/trademark/) allows the name to be used for saying that a free product can
+be used with OctoPrint, with this notice; Fleet must stay free of charge for that to hold.

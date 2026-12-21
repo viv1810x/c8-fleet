@@ -95,14 +95,15 @@ fn identify(host: &str, port: u16) -> Option<Value> {
             }
             // (Klipper's Moonraker answers here too, pretending to be OctoPrint for slicers' sake)
             if text.contains("OctoPrint") && !text.contains("Moonraker") {
-                return Some(entry("octoprint", host, port, "OctoPrint", "OctoPrint", "", true));
+                // no name yet: the printer's own name is asked for once there is a key
+                return Some(entry("octoprint", host, port, "", "OctoPrint", "", true));
             }
             None
         }
         Err(f) if f.status == 401 || f.status == 403 => {
             // OctoPrint says so itself (the plugin that hands out keys answers without one)
             if h.raw("GET", "/plugin/appkeys/probe", None, &[]).is_ok() {
-                return Some(entry("octoprint", host, port, "OctoPrint", "OctoPrint", "", true));
+                return Some(entry("octoprint", host, port, "", "OctoPrint", "", true));
             }
             let a = f.auth.to_ascii_lowercase();
             if f.status == 401 && (a.contains("digest") || a.contains("printer api") || a.contains("apikey")) {

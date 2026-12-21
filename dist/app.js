@@ -117,8 +117,9 @@ async function wake(d) {
   try { await invoke('wake', { mac: d.mac }); toast('Wake signal sent to ' + (d.name || d.host) + '. Give it a minute.', 4000, ''); } catch (e) { toast(nice(e)); }
 }
 async function refreshStatus() {
-  await Promise.all(devices.map(async (d) => {
-    if (isPrinter(d)) { try { await refreshPrinter(d); } catch { status[d.id] = false; } return; }
+  // printers are asked on the side: one that is switched off takes seconds to give up, and the computers should not wait for it
+  for (const d of devices.filter(isPrinter)) refreshPrinter(d).catch(() => { status[d.id] = false; }).then(() => { if (!$('list').hidden && $('sheet').hidden && tab === 'printer') render(); });
+  await Promise.all(devices.filter((d) => !isPrinter(d)).map(async (d) => {
     const port = d.statusPort || (d.agentKey ? d.agentPort || 47801 : d.ssh ? d.sshPort || 22 : 80);
     try { status[d.id] = await invoke('check_port', { host: d.host, port }); } catch { status[d.id] = false; }
     if (!status[d.id] && d.agentKey) {

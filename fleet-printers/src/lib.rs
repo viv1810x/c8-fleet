@@ -184,6 +184,13 @@ pub fn call(cfg: &Value, method: &str, p: &Value) -> R {
         _ => {}
     }
     let c = Cfg::from(cfg)?;
+    // for tests: addresses this program must treat as out of reach, as if they were on another network
+    // (a USB camera is not at the printer's address, so it stays reachable)
+    let away = std::env::var("FLEET_PRINTER_BLOCK").map(|v| v.split(',').any(|h| h.trim() == c.host)).unwrap_or(false);
+    if away && !(method == "snap" && !c.cam.is_empty() && !c.cam.starts_with("http")) {
+        let m = format!("Cannot reach the printer at {}. Check that it is on and on the same network.", c.host);
+        return if method == "status" { Ok(offline(&m)) } else { Err(m) };
+    }
     if method == "snap" {
         return cam::snap(&c);
     }

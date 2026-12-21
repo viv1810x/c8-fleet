@@ -438,6 +438,7 @@ body.mouse #v-canvas{cursor:crosshair}
 .pp-meta{font-size:13.5px;color:var(--tx2);margin-top:10px;font-variant-numeric:tabular-nums}
 .pp-msg{font-size:14px;color:var(--tx2);margin-top:10px;line-height:1.45}.pp-msg.bad{color:var(--warn)}
 .pp-temps{margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(96px,1fr))}.pp-temps .stat b{font-size:19px;font-variant-numeric:tabular-nums}
+.pp-temps .stat span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pp-temps .stat em{display:block;font-style:normal;font-size:12px;color:var(--tx3);font-variant-numeric:tabular-nums;min-height:15px}
 .pp-btns{display:flex;gap:10px;margin-top:14px}.pp-btns .btn,.pp-btns .btn.danger{flex:1;margin:0;width:auto;padding:13px 10px;font-size:15px}
 .pv{position:relative;aspect-ratio:1/1;background:#0f1217;border-radius:12px;overflow:hidden}
 .pv.cam{aspect-ratio:4/3;background:#000}

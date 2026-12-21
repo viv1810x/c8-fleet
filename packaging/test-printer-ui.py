@@ -5,11 +5,11 @@
 # It finds and adds the four kinds of printer the way a person would (tapping what the page shows),
 # sends a file and prints it, watches the progress, the model picture and the camera, pauses, cancels,
 # deletes, and checks what the pretend printers were actually told.
-# Usage: test-printer-ui.py <Fleet Web address> <control address of the pretend printers> <folder with sample files> <empty folder for the browser> [folder for screenshots]
+# Usage: test-printer-ui.py <Fleet Web address> <control address of the pretend printers> <the same, of the far printer> <folder with sample files> <empty folder for the browser> [folder for screenshots]
 import base64, importlib.util, json, math, os, re, secrets, sys, time, urllib.request
 
-BASE, CONTROL, SAMPLES, PROFILE = sys.argv[1:5]
-SHOTS = sys.argv[5] if len(sys.argv) > 5 else ''
+BASE, CONTROL, CONTROL2, SAMPLES, PROFILE = sys.argv[1:6]
+SHOTS = sys.argv[6] if len(sys.argv) > 6 else ''
 
 # the browser driver is the one the typing test uses
 sys.argv = [sys.argv[0], BASE, os.devnull, PROFILE]
@@ -24,8 +24,27 @@ def ev(expr):
     return D['ev'](expr)
 
 
-def control(path, body=None):
-    req = urllib.request.Request(CONTROL + path, data=json.dumps(body).encode() if body is not None else None)
+def gave_up():
+    """When a wait runs out: say what the page was showing, then stop."""
+    try:
+        print('      the page showed: screen=%s | sheet=%r | toast=%r | printer screen=%r' % (
+            ev("[...document.querySelectorAll('.screen')].filter((x) => !x.hidden).map((x) => x.id).join()"),
+            (ev("$('sheet').hidden ? '' : $('panel').textContent") or '')[:240], toast()[:240],
+            (ev("$('machine').hidden ? '' : document.querySelector('#m-body .mhead').textContent + ' / ' + document.querySelector('#m-body .pp-state').textContent + ' / ' + document.querySelector('#m-body .pp-msg').textContent") or '')[:240]))
+    except Exception as e:
+        print('      (could not ask the page: %s)' % e)
+    finish()
+
+
+D['finish'] = gave_up
+
+
+def control2(path, body=None):
+    return control(path, body, CONTROL2)
+
+
+def control(path, body=None, base=None):
+    req = urllib.request.Request((base or CONTROL) + path, data=json.dumps(body).encode() if body is not None else None)
     return json.loads(urllib.request.urlopen(req, timeout=5).read())
 
 
@@ -55,8 +74,13 @@ def shot(name):
     open(os.path.join(SHOTS, name + '.png'), 'wb').write(base64.b64decode(r['data']))
 
 
+def far():
+    """The printer that only the computer at home can reach."""
+    return ev("(() => { const d = devices.find((x) => x.host === '127.0.0.5'); return d ? { id: d.id, name: d.name, via: d.via } : null; })()")
+
+
 def printer(kind):
-    return ev("(() => { const d = devices.find((x) => x.printer === %s); return d ? { id: d.id, name: d.name, via: d.via, key: !!d.printerKey, pid: d.printerId } : null; })()" % js(kind))
+    return ev("(() => { const d = devices.find((x) => x.printer === %s && x.host !== '127.0.0.5'); return d ? { id: d.id, name: d.name, via: d.via, key: !!d.printerKey, pid: d.printerId } : null; })()" % js(kind))
 
 
 def open_printer(kind):
@@ -215,7 +239,7 @@ wait_for(lambda: 'Layer' in text_of('#m-body .pp-meta'), 'the layer count: ' + t
 meta = text_of('#m-body .pp-meta')
 check('layer, time so far and time left are shown', 'of 15' in meta and 'so far' in meta and 'left' in meta, meta)
 temps = ev("[...document.querySelectorAll('#m-body .pp-temps .stat')].map((s) => s.textContent)")
-check('temperatures are shown with their targets', len(temps) == 3 and temps[0] == '215°Nozzle → 215°' and temps[1] == '60°Bed → 60°', str(temps))
+check('temperatures are shown with their targets', len(temps) == 3 and temps[0] == '215°Nozzle→ 215°' and temps[1] == '60°Bed→ 60°', str(temps))
 wait_for(lambda: model_shown() and layer_in('#m-body .pv-cap') == layer_in('#m-body .pp-meta') > 1, 'the picture of the model at the layer being printed', 30)
 cap = text_of('#m-body .pv-cap')
 check('the model is drawn up to the layer being printed', 'of 15' in cap and 'mm' in cap, cap + ' / ' + text_of('#m-body .pp-meta'))
@@ -318,28 +342,54 @@ for kind, label in (('octoprint', 'OctoPrint'), ('prusalink', 'Prusa'), ('sdcp',
     check(label + ': the print is cancelled', control('/state')[kind]['state'] == 'cancelled', control('/state')[kind]['state'])
 shot('10-elegoo')
 
-# ---- 10. through a computer at home, and a USB camera plugged into it ----
-open_printer('moonraker')
-ev("proute[cur.id] = 'via'; 1")
-wait_for(lambda: 'through Workshop PC' in text_of('#m-body .mhead .s'), 'the status to come through the computer: ' + text_of('#m-body .mhead .s'))
-check('a printer is reached through a computer at home, and the page says so', state() == 'Printing', state())
-before = len(control('/log')['moonraker'])
+# ---- 10. a printer this device cannot reach itself: found and used through a computer that can ----
+ev("$('m-back').click()")
+pc = ev("devices.find((x) => x.name === 'Workshop PC').id")
+click('#add')
+wait_for(lambda: ev("document.querySelectorAll('#panel .prow2.have').length === 4"), 'what is found from here', 30)
+check('a printer on another network is not found from here', 'cabin-printer' not in text_of('#panel'))
+click('#panel button', 'Look from one of my computers')
+click('#panel button', 'Workshop PC')
+wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 5"), 'what the computer found', 30)
+check('but a computer on that network finds it', 'cabin-printer' in text_of('#panel') and ev("document.querySelectorAll('#panel .prow2.have').length") == 4, text_of('#panel')[:160])
+click('#panel .prow2', 'cabin-printer')
+wait_for(lambda: far() and ev("!$('machine').hidden && cur.host === '127.0.0.5'") and 'through Workshop PC' in text_of('#m-body .mhead .s'), 'the far printer to be added')
+wait_for(lambda: state() == 'Ready', 'its state: ' + state())
+check('it is added to go through that computer, and the page says so', far()['via'] == pc, str(far()))
 click('#m-body .tabs2 button', 'Files')
+wait_for(lambda: ev("document.querySelectorAll('#m-body .flist .fr').length >= 3"), 'its files')
+rows = ev("[...document.querySelectorAll('#m-body .flist .fr .fn')].map((x) => x.textContent)")
+check('its storage is listed through the computer', rows == ['parts', 'vase.gcode', 'cube.gcode'], str(rows))
 pick_file('big.gcode')
-click('#panel button', 'Just send it')
-wait_for(lambda: 'Sent big.gcode' in toast(), 'the file to arrive through the computer: ' + toast() + ' / ' + text_of('#m-body .pup-t'), 90)
-check('a file is sent through the computer too, whole', control('/log')['moonraker'][before:] == ['upload big.gcode %d' % BIG], str(control('/log')['moonraker'][before:]))
-click('#m-body .tabs2 button', 'Print')
+click('#panel button', 'Send and print now')
+wait_for(lambda: 'is starting big.gcode' in toast(), 'the file to arrive through the computer', 90)
+wait_for(lambda: state() == 'Printing', 'the print to start: ' + state())
+check('a file of %.1f MB is sent through the computer, whole, and printed' % (BIG / 1e6), control2('/log')['moonraker'] == ['upload big.gcode %d' % BIG, 'start big.gcode'], str(control2('/log')['moonraker']))
+control2('/set', {'kind': 'moonraker', 'progress': 0.5})
+wait_for(lambda: text_of('#m-body .pp-pct') in ('50%', '51%'), 'the progress through the computer: ' + text_of('#m-body .pp-pct'))
+wait_for(lambda: model_shown() and layer_in('#m-body .pv-cap') == layer_in('#m-body .pp-meta') > 1, 'the model picture through the computer', 40)
+check('progress, layers and the model picture come through the computer', 'of 300' in text_of('#m-body .pv-cap'), text_of('#m-body .pv-cap'))
 wait_for(lambda: ev("(() => { const i = document.querySelector('#m-body .pv.cam img'); return i && !i.hidden && i.naturalWidth; })()") == 320, 'the printer camera through the computer', 30)
+check('and so does the printer\'s camera', 'through Workshop PC' in text_of('#m-body .mhead .s'), text_of('#m-body .mhead .s'))
+shot('10b-through-a-computer')
 ev("(async () => { const d = devices.find((x) => x.id === cur.id); await invoke('save_device', { device: { ...d, cam: 'test', camVia: d.via } }); await load(); openPrinter(devices.find((x) => x.id === d.id)); return 1; })()")
 wait_for(lambda: ev("(() => { const i = document.querySelector('#m-body .pv.cam img'); return i && !i.hidden && i.naturalWidth; })()") == 640, 'the camera plugged into the computer: ' + text_of('#m-body .pv.cam .pv-msg'), 40)
-check('a camera on the computer at home is shown instead of the printer\'s', True)
+check('a camera on that computer is shown instead of the printer\'s', True)
 click('#m-body .mc h3 button', 'Turn off')
 wait_for(lambda: 'camera is off' in text_of('#m-body .pv.cam .pv-msg'), 'the camera to turn off')
 check('the camera can be turned off', True)
 click('#m-body .mc h3 button', 'Turn on')
+click('#m-body .pp-btns button', 'Pause')
+wait_for(lambda: state() == 'Paused', 'the pause through the computer: ' + state())
+click('#m-body .pp-btns button', 'Resume')
+wait_for(lambda: state() == 'Printing', 'the print to go on: ' + state())
+click('#m-body .pp-btns button', 'Cancel print')
+click('#panel button', 'Cancel the print')
+wait_for(lambda: state() == 'Cancelled', 'the print to stop: ' + state())
+check('pausing, going on and cancelling work through the computer', control2('/log')['moonraker'][-3:] == ['pause', 'resume', 'cancel'], str(control2('/log')['moonraker']))
 
 # ---- 11. settings, a key that stopped working, removing ----
+open_printer('moonraker')
 ev("$('m-edit').click()")
 wait_for(lambda: ev("document.querySelectorAll('#panel .pf').length >= 5"), 'the printer\'s settings')
 opts = ev("[...document.querySelectorAll('#panel .pf select')].map((s) => [...s.options].map((o) => o.textContent))")
@@ -367,9 +417,51 @@ ev("$('m-edit').click()")
 click('#panel button', 'Remove this printer')
 click('#panel button', 'Remove')
 wait_for(lambda: not printer('prusalink') and ev("!$('list').hidden"), 'the printer to go')
-check('a printer can be removed', text_of('#tabs button.on .n') == '3', text_of('#tabs button.on .n'))
+check('a printer can be removed', text_of('#tabs button.on .n') == '4', text_of('#tabs button.on .n'))
 
-# ---- 12. a wide window ----
+# ---- 12. things going wrong ----
+control('/set', {'kind': 'moonraker', 'klippy': 'shutdown'})
+open_printer('moonraker')
+wait_for(lambda: 'Klipper' in state(), 'the stopped firmware to show: ' + state())
+check('a Klipper printer whose firmware has stopped says so', text_of('#m-body .pp-msg') != '' and text_of('#m-body .mhead .st') != 'Ready', state() + ' / ' + text_of('#m-body .pp-msg')[:80])
+control('/set', {'kind': 'moonraker', 'klippy': 'ready'})
+wait_for(lambda: state() in ('Printing', 'Ready', 'Cancelled'), 'it to come back: ' + state())
+
+ev("(async () => { const d = devices.find((x) => x.printer === 'sdcp'); await invoke('save_device', { device: { ...d, host: '127.0.0.9' } }); await load(); return 1; })()")
+open_printer('sdcp')
+wait_for(lambda: state() == 'Offline' and 'Try again' in text_of('#m-body .pp-btns'), 'the printer to show as offline: ' + state())
+msg = text_of('#m-body .pp-msg')
+check('a printer that is switched off says so, and that the computer at home cannot reach it either', 'Cannot reach the printer' in msg and 'Workshop PC cannot reach it either' in msg, msg)
+wait_for(lambda: 'Cannot reach' in ev("document.querySelector('#m-body .flist').textContent"), 'its storage to say so too')
+ev("$('m-back').click()")
+wait_for(lambda: ev("(() => { const c = document.querySelector('#cards .card[data-id=%s] .st'); return c ? c.textContent : ''; })()" % js(printer('sdcp')['id'])) == 'Offline', 'the card to say Offline')
+check('and the list shows it as offline', True)
+shot('13-offline')
+ev("(async () => { const d = devices.find((x) => x.printer === 'sdcp'); await invoke('save_device', { device: { ...d, host: '127.0.0.4' } }); await load(); return 1; })()")
+open_printer('sdcp')
+wait_for(lambda: state() in ('Ready', 'Stopped'), 'it to come back: ' + state())
+check('it comes back by itself once it answers again', True, state())
+
+# ---- 13. adding a printer by typing its address ----
+control('/set', {'kind': 'prusalink', 'state': 'standby'})
+ev("$('m-back').click()")
+click('#add')
+click('#panel button', 'Enter the address by hand', timeout=30)
+wait_for(lambda: 'Printer address' in text_of('#panel h3'), 'the address question')
+ev("(() => { const i = document.querySelector('#panel input'); i.value = '127.0.0.9'; document.querySelector('#panel button.go').click(); return 1; })()")
+wait_for(lambda: 'No printer answered at 127.0.0.9' in toast(), 'the wrong address to be turned down: ' + toast())
+check('an address with no printer behind it is turned down with a reason', not printer('prusalink'), toast()[:70])
+click('#add')
+click('#panel button', 'Enter the address by hand', timeout=30)
+wait_for(lambda: 'Printer address' in text_of('#panel h3'), 'the address question')
+ev("(() => { const i = document.querySelector('#panel input'); i.value = '127.0.0.3:48080'; document.querySelector('#panel button.go').click(); return 1; })()")
+wait_for(lambda: 'PrusaLink password' in text_of('#panel h3'), 'the password question after the address: ' + text_of('#panel') + toast())
+ev("(() => { const i = document.querySelector('#panel input'); i.value = 'sim-key'; document.querySelector('#panel button.go').click(); return 1; })()")
+wait_for(lambda: printer('prusalink') and ev("!$('machine').hidden && cur.printer === 'prusalink'"), 'the printer to be added by its address')
+wait_for(lambda: state() in ('Ready', 'Stopped'), 'its state: ' + state())
+check('a printer can be added by typing its address', printer('prusalink')['key'] is True, state())
+
+# ---- 14. a wide window ----
 c.send('Emulation.setDeviceMetricsOverride', {'width': 1280, 'height': 860, 'deviceScaleFactor': 1, 'mobile': False}, S)
 open_printer('moonraker')
 wait_for(model_shown, 'the model picture in the wide window', 30)

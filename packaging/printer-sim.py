@@ -309,6 +309,8 @@ class H(BaseHTTPRequestHandler):
 # ---------------------------------------------------------------- Moonraker
 
 class Moonraker(H):
+    name = 'voron-sim'
+
     def route(self, m):
         P, p = self.P, self.p
         if p.startswith('/webcam'):
@@ -325,7 +327,7 @@ class Moonraker(H):
         if p.startswith('/printer/') and P.klippy != 'ready':
             return bad('Klippy Disconnected', 503)
         if p == '/printer/info':
-            return R({'state': 'ready', 'hostname': 'voron-sim', 'software_version': 'sim'})
+            return R({'state': 'ready', 'hostname': self.name, 'software_version': 'sim'})
         if p == '/printer/objects/list':
             return R({'objects': ['webhooks', 'print_stats', 'virtual_sdcard', 'display_status', 'gcode_move', 'toolhead', 'extruder', 'heater_bed', 'heater_generic chamber', 'extruder_stepper belted', 'temperature_sensor raspberry_pi']})
         if p == '/printer/objects/query':
@@ -765,8 +767,10 @@ def main():
     ap.add_argument('--bare-names', action='store_true', help='SDCP: want file names without their folder when starting')
     ap.add_argument('--samples', default='', metavar='DIR')
     ap.add_argument('--spread', action='store_true', help='one address each, as on a real network: Klipper 127.0.0.1, OctoPrint 127.0.0.2, Prusa 127.0.0.3, Elegoo 127.0.0.4')
+    ap.add_argument('--host', default='127.0.0.1', help='the address to listen on (without --spread)')
+    ap.add_argument('--name', default='voron-sim', help='what the Klipper printer calls itself')
     a = ap.parse_args()
-    at = (lambda n: '127.0.0.%d' % n) if a.spread else (lambda n: '127.0.0.1')
+    at = (lambda n: '127.0.0.%d' % n) if a.spread else (lambda n: a.host)
     make_frames()
     if a.samples:
         os.makedirs(a.samples, exist_ok=True)
@@ -774,7 +778,7 @@ def main():
             open(os.path.join(a.samples, name), 'wb').write(data)
     if a.moonraker:
         Control.printers['moonraker'] = P = Printer('moonraker', a.duration, a.moonraker_key)
-        serve(Moonraker, a.moonraker, P)
+        serve(Moonraker, a.moonraker, P, host=at(1), name=a.name)
     if a.octoprint:
         Control.printers['octoprint'] = P = Printer('octoprint', a.duration, a.key)
         serve(OctoPrint, a.octoprint, P, host=at(2))

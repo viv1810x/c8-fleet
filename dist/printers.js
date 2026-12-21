@@ -36,18 +36,18 @@ function PR(d, method, params, how) {
   return how === 'via' && d.via ? pVia(d.via, pcfg(d), method, params) : pLocal(pcfg(d), method, params);
 }
 
-// How the printer is. Asks from here first; if it cannot be reached from here, through the computer at home.
+// How the printer is. The way that worked last is asked first. When that fails, or none is known yet, it is
+// asked from here and through the computer at home at the same time, and the first to answer is the way from then on.
 async function pStatus(d) {
-  const order = !d.via ? ['direct'] : proute[d.id] === 'via' ? ['via', 'direct'] : ['direct', 'via'];
-  let last = null;
-  for (const how of order) {
-    try {
-      const st = await PR(d, 'status', null, how);
-      if (st && st.online !== false) { proute[d.id] = how; return st; }
-      last = last || st;
-    } catch (e) { last = last || { online: false, state: 'offline', stateText: 'Offline', msg: perr(e, d) }; }
-  }
-  return last || { online: false, state: 'offline', stateText: 'Offline', msg: '' };
+  const ask = (how) => PR(d, 'status', null, how).then((st) => ({ how, st: st || {} }), (e) => ({ how, failed: true, st: { online: false, state: 'offline', stateText: 'Offline', msg: perr(e, d) } }));
+  if (!d.via || !devices.some((x) => x.id === d.via)) return (await ask('direct')).st;
+  if (proute[d.id]) { const r = await ask(proute[d.id]); if (r.st.online !== false) return r.st; }
+  const both = ['direct', 'via'].map(ask);
+  const won = await new Promise((done) => { let left = both.length; for (const p of both) p.then((r) => { if (r.st.online !== false) done(r); else if (!--left) done(null); }); });
+  if (won) { proute[d.id] = won.how; return won.st; }
+  delete proute[d.id];
+  const [here, there] = await Promise.all(both), pc = pName(devices.find((x) => x.id === d.via));
+  return { ...here.st, msg: (here.st.msg || 'Cannot reach the printer from here.') + ' ' + (there.failed ? 'Going through ' + pc + ' did not work either: ' + there.st.msg : pc + ' cannot reach it either.') };
 }
 const pDirectTry = {};
 async function refreshPrinter(d) {
@@ -284,7 +284,7 @@ function openPrinter(d) {
     q('.pp-meta').textContent = meta.join(' · '); q('.pp-meta').hidden = !meta.length;
     const m = q('.pp-msg'); m.textContent = st.msg || ''; m.hidden = !st.msg; m.classList.toggle('bad', st.state === 'error' || st.online === false);
     const t = q('.pp-temps'); t.textContent = '';
-    for (const x of st.temps || []) { const s = document.createElement('div'); s.className = 'stat'; s.innerHTML = '<b></b><span></span>'; s.querySelector('b').textContent = Math.round(x.actual) + '°'; s.querySelector('span').textContent = x.name + (x.target ? ' → ' + Math.round(x.target) + '°' : ''); t.appendChild(s); }
+    for (const x of st.temps || []) { const s = document.createElement('div'); s.className = 'stat'; s.innerHTML = '<b></b><span></span><em></em>'; s.querySelector('b').textContent = Math.round(x.actual) + '°'; s.querySelector('span').textContent = x.name; s.querySelector('em').textContent = x.target ? '→ ' + Math.round(x.target) + '°' : ''; t.appendChild(s); }
     t.hidden = !(st.temps || []).length;
     const sig = [st.state, st.needsKey, st.online].join('|'), bb = q('.pp-btns');
     if (bb.dataset.sig !== sig) {

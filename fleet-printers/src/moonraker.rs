@@ -84,9 +84,17 @@ impl Moon {
     }
 
     /// The printer's heaters and the chamber's thermometer, by Klipper's names.
-    fn heaters(&self) -> Vec<String> {
+    /// The heaters and chamber sensors this printer has. `Err` (with the words for it) only when the
+    /// printer cannot be reached at all, so that nobody waits for a second request to fail as well.
+    fn heaters(&self) -> Result<Vec<String>, String> {
+        let mut down = None;
         let v = cached(&format!("{}|objects", self.tag), 300, || {
-            let all = self.get("/printer/objects/list").map_err(|f| f.text)?;
+            let all = self.get("/printer/objects/list").map_err(|f| {
+                if f.status == 0 {
+                    down = Some(f.say(&self.host));
+                }
+                f.text
+            })?;
             let mut keep: Vec<String> = Vec::new();
             for o in all["objects"].as_array().into_iter().flatten().filter_map(|o| o.as_str()) {
                 let nozzle = o.starts_with("extruder") && o[8..].chars().all(|c| c.is_ascii_digit());
@@ -100,10 +108,13 @@ impl Moon {
             keep.truncate(8);
             Ok(json!(keep))
         });
-        match v {
+        if let Some(m) = down {
+            return Err(m);
+        }
+        Ok(match v {
             Ok(v) => v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(),
             Err(_) => vec!["extruder".into(), "heater_bed".into()],
-        }
+        })
     }
 
     /// What the slicer wrote into the file: how long it should take.
@@ -119,7 +130,10 @@ fn CAPS() -> Value {
 
 impl Driver for Moon {
     fn status(&self) -> R {
-        let heaters = self.heaters();
+        let heaters = match self.heaters() {
+            Ok(h) => h,
+            Err(m) => return Ok(offline(&m)),
+        };
         let mut q = String::from("/printer/objects/query?webhooks&print_stats&virtual_sdcard&display_status");
         for o in &heaters {
             q.push('&');

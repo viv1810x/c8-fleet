@@ -6,13 +6,17 @@
 //   fleet-agent reset-key        make a new key (every paired phone must scan again)
 // (Plain comments on purpose: agentw.rs includes this file to build the windowless Windows copy.)
 mod qr;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(all(not(any(target_os = "macos", windows)), not(feature = "fake-screen")))]
 mod screen;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "fake-screen")))]
 #[path = "screen_mac.rs"]
 mod screen;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "fake-screen")))]
 #[path = "screen_win.rs"]
+mod screen;
+// a pretend screen for tests (see screen_fake.rs); never in a release
+#[cfg(feature = "fake-screen")]
+#[path = "screen_fake.rs"]
 mod screen;
 mod server;
 #[cfg(not(any(target_os = "macos", windows)))]

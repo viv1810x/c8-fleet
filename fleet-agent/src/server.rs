@@ -89,8 +89,11 @@ struct Conn {
 }
 
 pub async fn serve(key: Key) -> std::io::Result<()> {
-    let l = TcpListener::bind(("0.0.0.0", PORT)).await?;
-    eprintln!("fleet-agent {} listening on port {PORT}", env!("CARGO_PKG_VERSION"));
+    // FLEET_AGENT_PORT: another port, for trying an agent out next to the installed one
+    // (a machine's settings in the app have "agent port" for that)
+    let port = std::env::var("FLEET_AGENT_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(PORT);
+    let l = TcpListener::bind(("0.0.0.0", port)).await?;
+    eprintln!("fleet-agent {} listening on port {port}", env!("CARGO_PKG_VERSION"));
     loop {
         let (sock, peer) = l.accept().await?;
         tokio::spawn(async move {

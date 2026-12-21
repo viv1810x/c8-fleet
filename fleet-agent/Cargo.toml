@@ -38,6 +38,8 @@ windows = { version = "0.101", features = [
 # (cargo build --release --features windowless).
 [features]
 windowless = []
+# test aid: a pretend screen (moving test pattern, input written to a file instead of applied)
+fake-screen = []
 
 [[bin]]
 name = "fleet-agent"

@@ -79,7 +79,7 @@ impl Driver for Prusa {
             "ATTENTION" => ("error", "Needs attention", "The printer is waiting for you. Look at its screen."),
             "BUSY" => ("busy", "Busy", ""),
             "READY" => ("idle", "Ready", ""),
-            _ => ("idle", "Idle", ""),
+            _ => ("idle", "Ready", ""),
         };
         // what is being printed does not change during a job: ask once per job
         let job = match j["id"].as_u64() {

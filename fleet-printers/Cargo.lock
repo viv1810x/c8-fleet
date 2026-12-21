@@ -82,7 +82,6 @@ dependencies = [
  "base64",
  "getrandom 0.2.17",
  "jpeg-encoder",
- "libc",
  "md5",
  "serde_json",
  "tungstenite",

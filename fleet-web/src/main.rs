@@ -58,6 +58,14 @@ struct Device {
     agent_port: u16,
     agent_key: String,
     ts_host: String,
+    // a 3D printer (group "printer"): which kind, where its interface is, its key, where its camera is
+    printer: String,
+    printer_port: u16,
+    printer_key: String,
+    printer_id: String,
+    cam: String,
+    cam_via: String,
+    via: String,
 }
 
 type Reply = Result<Value, String>;
@@ -491,6 +499,11 @@ async fn call(app: &Arc<App>, ws: u64, out: &mpsc::UnboundedSender<Message>, cmd
             Ok(json!(matches!(tokio::time::timeout(Duration::from_millis(2000), fut).await, Ok(Ok(_)))))
         }
         "wake" => wake(&s(a, "mac")).map(|_| Value::Null),
+        // 3D printers: the work is in the fleet-printers crate (shared with the app and the agent), and it waits
+        "printer_call" => {
+            let (cfg, method, params) = (a["cfg"].clone(), s(a, "method"), a["params"].clone());
+            tokio::task::spawn_blocking(move || fleet_printers::call(&cfg, &method, &params)).await.map_err(|e| e.to_string())?
+        }
         "agent_call" => agent_call(app, &s(a, "id"), &s(a, "method"), a["params"].clone()).await,
         "agent_sink" => {
             let id = s(a, "id");
@@ -796,6 +809,7 @@ async fn main() {
     let www = PathBuf::from(arg("FLEET_WEB_WWW", "./www"));
     let bind = arg("FLEET_WEB_BIND", "0.0.0.0:47810");
     std::fs::create_dir_all(&dir).expect("data folder");
+    fleet_printers::set_dir(dir.join("printers"));
     #[cfg(unix)]
     {
         // passwords, keys and sessions live here: only this user may look

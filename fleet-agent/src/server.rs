@@ -93,6 +93,8 @@ pub async fn serve(key: Key) -> std::io::Result<()> {
     // (a machine's settings in the app have "agent port" for that)
     let port = std::env::var("FLEET_AGENT_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(PORT);
     let l = TcpListener::bind(("0.0.0.0", port)).await?;
+    // files on their way to a printer stay in the agent's own folder, not in the shared temporary one
+    fleet_printers::set_dir(crate::config_dir().join("printers"));
     eprintln!("fleet-agent {} listening on port {port}", env!("CARGO_PKG_VERSION"));
     loop {
         let (sock, peer) = l.accept().await?;
@@ -303,6 +305,12 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
         "awake.set" => sys::awake_set(p["on"].as_bool().unwrap_or(false)).await,
         "power.can" => sys::power_can().await,
         "power" => sys::power(p["action"].as_str().unwrap_or("")).await,
+        // a 3D printer on this machine's network, or a camera plugged into this machine, on behalf of an app that
+        // cannot reach it itself (a phone away from home). The work is in the fleet-printers crate, and it waits.
+        "printer.call" => {
+            let (cfg, m, params) = (p["cfg"].clone(), p["method"].as_str().unwrap_or("").to_string(), p["params"].clone());
+            tokio::task::spawn_blocking(move || fleet_printers::call(&cfg, &m, &params)).await.map_err(|e| e.to_string())?
+        }
 
         "screen.start" => {
             let mut g = conn.run.lock().await;

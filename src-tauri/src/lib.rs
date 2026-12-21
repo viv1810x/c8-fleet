@@ -40,6 +40,14 @@ struct Device {
     agent_port: u16,
     agent_key: String,
     ts_host: String,
+    // a 3D printer (group "printer"): which kind, where its interface is, its key, where its camera is
+    printer: String,
+    printer_port: u16,
+    printer_key: String,
+    printer_id: String,
+    cam: String,
+    cam_via: String,
+    via: String,
 }
 
 struct AppState {
@@ -73,18 +81,39 @@ pub fn merge_devices(app: &AppHandle, incoming: Vec<serde_json::Value>) -> (usiz
     let (mut added, mut updated) = (0, 0);
     for mut v in incoming {
         if let Some(o) = v.as_object_mut() {
-            for k in ["pass", "key", "hostKey", "id"] {
+            // (the last two name machines by the phone's own numbering, which means nothing here)
+            for k in ["pass", "key", "hostKey", "id", "via", "camVia"] {
                 o.remove(k);
             }
         }
         let Ok(mut d) = serde_json::from_value::<Device>(v) else { continue };
-        if d.host.trim().is_empty() || mine.iter().any(|ip| norm(ip) == norm(&d.host)) || norm(&d.host) == "localhost" || d.host.starts_with("127.") {
+        if d.host.trim().is_empty() {
+            continue;
+        }
+        if !d.printer.is_empty() {
+            // a printer: the same one is the same kind at the same address
+            match list.iter_mut().find(|x| x.printer == d.printer && norm(&x.host) == norm(&d.host)) {
+                Some(x) => {
+                    if x.printer_key.is_empty() && !d.printer_key.is_empty() {
+                        x.printer_key = d.printer_key;
+                        updated += 1;
+                    }
+                }
+                None => {
+                    d.id = uuid::Uuid::new_v4().to_string();
+                    list.push(d);
+                    added += 1;
+                }
+            }
+            continue;
+        }
+        if mine.iter().any(|ip| norm(ip) == norm(&d.host)) || norm(&d.host) == "localhost" || d.host.starts_with("127.") {
             continue; // this computer itself
         }
         if d.ssh_port == 0 {
             d.ssh_port = 22;
         }
-        let same = list.iter_mut().find(|x| (norm(&x.host) == norm(&d.host) && x.ssh_port == d.ssh_port) || (!d.agent_key.is_empty() && x.agent_key == d.agent_key));
+        let same = list.iter_mut().find(|x| x.printer.is_empty() && ((norm(&x.host) == norm(&d.host) && x.ssh_port == d.ssh_port) || (!d.agent_key.is_empty() && x.agent_key == d.agent_key)));
         match same {
             Some(x) => {
                 let mut ch = false;
@@ -163,6 +192,15 @@ fn delete_device(st: State<AppState>, id: String) -> Result<(), String> {
     let mut list = st.read();
     list.retain(|d| d.id != id);
     st.write(&list)
+}
+
+/// Everything about 3D printers goes through here: `cfg` is the printer's entry in the list, `method` what is
+/// wanted (status, files, start, view, snap, ...). The work is in the fleet-printers crate, shared with Fleet Web
+/// and the agent.
+#[tauri::command]
+async fn printer_call(cfg: serde_json::Value, method: String, params: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let params = params.unwrap_or(serde_json::Value::Null);
+    tauri::async_runtime::spawn_blocking(move || fleet_printers::call(&cfg, &method, &params)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -405,6 +443,8 @@ pub fn run() {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
             }
+            // files on their way to a printer wait here (an Android app has no other folder it may write to)
+            fleet_printers::set_dir(app.path().app_cache_dir().unwrap_or_else(|_| dir.clone()).join("printers"));
             let shared: link::Link = Arc::new(link::Shared::new(dir.clone()));
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
@@ -422,7 +462,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::agent_send_all, agent::save_chunk, agent::agent_route, agent::agent_ping, check_port, wake, open_url,
+            list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::agent_send_all, agent::save_chunk, agent::agent_route, agent::agent_ping, check_port, printer_call, wake, open_url,
             ssh_open, ssh_input, ssh_resize, ssh_close,
             link::is_desktop, link::pairing_info, link::new_code, link::forget_phone, link::send_to_phone,
             link::this_computer, link::pair_with, share::phone_sessions, share::phone_send, share::phone_link_run, share::phone_link_stop, share::phone_sync_devices, share::phone_link_up, link::desktop_link, link::unpair_desktop, link::inbox_poll, link::desktop_devices

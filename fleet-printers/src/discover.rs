@@ -131,17 +131,26 @@ fn tidy(mut all: Vec<Value>) -> Vec<Value> {
 
 /// Looks for printers on the local network: `{found: [{printer, host, port, name, model, id, needsKey}]}`.
 pub fn run() -> R {
-    let me = local_v4().ok_or("This device is not connected to a network.")?;
-    if !home(me) {
-        return Err("Fleet only looks for printers on a home network. Connect to your Wi-Fi first, or enter the printer's address by hand.".into());
-    }
-    let o = me.octets();
-    let hosts: Vec<Ipv4Addr> = (1..255u8).filter(|&n| n != o[3]).map(|n| Ipv4Addr::new(o[0], o[1], o[2], n)).collect();
-    let jobs: Vec<(Ipv4Addr, u16)> = hosts.iter().flat_map(|&h| PORTS.iter().map(move |&p| (h, p))).collect();
+    // for tests: look at exactly these addresses ("127.0.0.1:47125,...") instead of the network
+    let only: Vec<(Ipv4Addr, u16)> = std::env::var("FLEET_PRINTER_SCAN").ok().map(|v| v.split(',').filter_map(|x| x.trim().parse::<std::net::SocketAddrV4>().ok()).map(|a| (*a.ip(), a.port())).collect()).unwrap_or_default();
+    let (hosts, jobs): (Vec<Ipv4Addr>, Vec<(Ipv4Addr, u16)>) = if only.is_empty() {
+        let me = local_v4().ok_or("This device is not connected to a network.")?;
+        if !home(me) {
+            return Err("Fleet only looks for printers on a home network. Connect to your Wi-Fi first, or enter the printer's address by hand.".into());
+        }
+        let o = me.octets();
+        let hosts: Vec<Ipv4Addr> = (1..255u8).filter(|&n| n != o[3]).map(|n| Ipv4Addr::new(o[0], o[1], o[2], n)).collect();
+        let jobs = hosts.iter().flat_map(|&h| PORTS.iter().map(move |&p| (h, p))).collect();
+        (hosts, jobs)
+    } else {
+        let mut hosts: Vec<Ipv4Addr> = only.iter().map(|x| x.0).collect();
+        hosts.dedup();
+        (hosts, only.clone())
+    };
     let (next, open) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     let mut found = Vec::new();
     std::thread::scope(|s| {
-        let udp = s.spawn(|| sdcp_ask(&hosts.iter().map(|&h| SocketAddr::new(IpAddr::V4(h), 3000)).collect::<Vec<_>>(), true, Duration::from_millis(2200)));
+        let udp = s.spawn(|| sdcp_ask(&hosts.iter().map(|&h| SocketAddr::new(IpAddr::V4(h), 3000)).collect::<Vec<_>>(), only.is_empty(), Duration::from_millis(if only.is_empty() { 2200 } else { 900 })));
         for _ in 0..96 {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);

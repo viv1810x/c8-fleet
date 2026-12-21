@@ -14,6 +14,7 @@ base64 = "0.22"
 getrandom = "0.2"
 qrcode = { version = "0.14", default-features = false }
 fleet-proto = { path = "../fleet-proto" }
+fleet-printers = { path = "../fleet-printers" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6", default-features = false, features = ["tokio"] }

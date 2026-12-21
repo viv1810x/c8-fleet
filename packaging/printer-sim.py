@@ -303,7 +303,7 @@ class H(BaseHTTPRequestHandler):
     def do_DELETE(self): self.go('DELETE')
 
     def here(self):
-        return 'http://127.0.0.1:%d' % self.server.server_address[1]
+        return 'http://%s:%d' % self.server.server_address[:2]
 
 
 # ---------------------------------------------------------------- Moonraker
@@ -718,14 +718,14 @@ class Sdcp(H):
         return self.out(404)
 
 
-def udp_discovery(P, cls):
+def udp_discovery(P, cls, host='127.0.0.1'):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(('127.0.0.1', 3000))
+    s.bind((host, 3000))
     while True:
         data, who = s.recvfrom(1024)
         if data.strip() == b'M99999':
-            s.sendto(json.dumps({'Id': 'sim', 'Data': {'Name': 'Sim ' + cls.model, 'MachineName': cls.model, 'BrandName': 'ELEGOO', 'MainboardIP': '127.0.0.1', 'MainboardID': cls.board, 'ProtocolVersion': 'V3.0.0', 'FirmwareVersion': 'V1.1.29'}}).encode(), who)
+            s.sendto(json.dumps({'Id': 'sim', 'Data': {'Name': 'Sim ' + cls.model, 'MachineName': cls.model, 'BrandName': 'ELEGOO', 'MainboardIP': host, 'MainboardID': cls.board, 'ProtocolVersion': 'V3.0.0', 'FirmwareVersion': 'V1.1.29'}}).encode(), who)
 
 
 # ---------------------------------------------------------------- for tests
@@ -745,9 +745,9 @@ class Control(H):
         return self.out(404)
 
 
-def serve(cls, port, P=None, **attrs):
+def serve(cls, port, P=None, host='127.0.0.1', **attrs):
     h = type(cls.__name__, (cls,), dict(P=P, **attrs))
-    srv = ThreadingHTTPServer(('127.0.0.1', port), h)
+    srv = ThreadingHTTPServer((host, port), h)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return h
@@ -764,7 +764,9 @@ def main():
     ap.add_argument('--resin', action='store_true', help='SDCP: be a resin printer (Saturn) instead of a Centauri Carbon')
     ap.add_argument('--bare-names', action='store_true', help='SDCP: want file names without their folder when starting')
     ap.add_argument('--samples', default='', metavar='DIR')
+    ap.add_argument('--spread', action='store_true', help='one address each, as on a real network: Klipper 127.0.0.1, OctoPrint 127.0.0.2, Prusa 127.0.0.3, Elegoo 127.0.0.4')
     a = ap.parse_args()
+    at = (lambda n: '127.0.0.%d' % n) if a.spread else (lambda n: '127.0.0.1')
     make_frames()
     if a.samples:
         os.makedirs(a.samples, exist_ok=True)
@@ -775,18 +777,18 @@ def main():
         serve(Moonraker, a.moonraker, P)
     if a.octoprint:
         Control.printers['octoprint'] = P = Printer('octoprint', a.duration, a.key)
-        serve(OctoPrint, a.octoprint, P)
+        serve(OctoPrint, a.octoprint, P, host=at(2))
     if a.prusalink:
         Control.printers['prusalink'] = P = Printer('prusalink', a.duration, a.key)
         P.camera = False  # most have none; tests switch one on
-        serve(PrusaLink, a.prusalink, P, apikey=not a.digest_only)
+        serve(PrusaLink, a.prusalink, P, host=at(3), apikey=not a.digest_only)
     if a.sdcp:
         Control.printers['sdcp'] = P = Printer('sdcp', a.duration)
         if a.resin:
             P.files = {'tower.ctb': os.urandom(4096), 'rook.goo': os.urandom(2048)}
             P.times, P.dirs = {'tower.ctb': int(time.time()) - 100, 'rook.goo': int(time.time()) - 5000}, set()
-        cls = serve(Sdcp, a.sdcp, P, fdm=not a.resin, model='Saturn 4 Ultra' if a.resin else 'Centauri Carbon', bare=a.bare_names)
-        threading.Thread(target=udp_discovery, args=(P, cls), daemon=True).start()
+        cls = serve(Sdcp, a.sdcp, P, host=at(4), fdm=not a.resin, model='Saturn 4 Ultra' if a.resin else 'Centauri Carbon', bare=a.bare_names)
+        threading.Thread(target=udp_discovery, args=(P, cls, at(4)), daemon=True).start()
     if a.control:
         serve(Control, a.control)
     print('ready', flush=True)

@@ -5,7 +5,7 @@ const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.h
 let devices = [], status = {}, editing = null, remoteState = {};
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
-let tab = store.get('fleetTab') === 'server' ? 'server' : 'pc';
+let tab = ['pc', 'server', 'printer'].includes(store.get('fleetTab')) ? store.get('fleetTab') : 'pc';
 const WEB = !!window.FLEET_WEB;
 const isMobile = () => !!T.barcodeScanner || !!window.FLEET_WEB_PHONE;
 const FLEET_DOWNLOAD = ((window.FLEET_CONFIG || {}).downloadUrl || '').trim();
@@ -47,6 +47,9 @@ const P = {
   prev: '<path d="M7 5v14"/><path d="M19 6v12l-9-6z"/>',
   next: '<path d="M17 5v14"/><path d="M5 6v12l9-6z"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4V8zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/>',
+  printer: '<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M4 8.5h16M10 8.5v3h4v-3M12 11.5v1.5M9 17.5h6"/>',
+  upload: '<path d="M12 16V5M7 9l5-5 5 5M5 20h14"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
 };
 const ico = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[n] || '') + '</svg>';
@@ -80,17 +83,18 @@ function render() {
   const box = $('cards'); box.textContent = '';
   $('cards').hidden = mine.length === 0; $('empty').hidden = mine.length > 0;
   if (!mine.length) {
-    const pc = tab === 'pc';
-    $('eico').innerHTML = ico(pc ? 'monitor' : 'server');
-    $('etitle').textContent = pc ? 'No computers yet' : 'No servers yet';
-    $('etext').textContent = 'On the machine, run fleet-qr --link in a terminal. Then add it here.';
-    $('ecta').textContent = pc ? 'Add a computer' : 'Add a server';
+    const pc = tab === 'pc', pr = tab === 'printer';
+    $('eico').innerHTML = ico(pr ? 'printer' : pc ? 'monitor' : 'server');
+    $('etitle').textContent = pr ? 'No printers yet' : pc ? 'No computers yet' : 'No servers yet';
+    $('etext').textContent = pr ? 'Fleet looks for 3D printers on your network: Klipper, OctoPrint, Prusa and Elegoo. Turn the printer on first.' : 'On the machine, run fleet-qr --link in a terminal. Then add it here.';
+    $('ecta').textContent = pr ? 'Find my printer' : pc ? 'Add a computer' : 'Add a server';
     $('ecta').onclick = addFlow;
     $('add').hidden = true;
     return;
   }
   $('add').hidden = false;
   for (const d of mine) {
+    if (isPrinter(d)) { box.appendChild(printerCard(d)); continue; }
     const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button');
     const st = status[d.id];
     const sys = d.kind === 'Server' ? 'Linux' : d.kind || 'Linux';
@@ -114,6 +118,7 @@ async function wake(d) {
 }
 async function refreshStatus() {
   await Promise.all(devices.map(async (d) => {
+    if (isPrinter(d)) { try { await refreshPrinter(d); } catch { status[d.id] = false; } return; }
     const port = d.statusPort || (d.agentKey ? d.agentPort || 47801 : d.ssh ? d.sshPort || 22 : 80);
     try { status[d.id] = await invoke('check_port', { host: d.host, port }); } catch { status[d.id] = false; }
     if (!status[d.id] && d.agentKey) {
@@ -139,8 +144,9 @@ function sheet(title, items, sub) {
   $('sheet').hidden = false;
 }
 $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) $('sheet').hidden = true; });
-function tap(d) { openMachine(d); }
+function tap(d) { if (isPrinter(d)) openPrinter(d); else openMachine(d); }
 function manage(d) {
+  if (isPrinter(d)) return managePrinter(d);
   const items = [['Open', () => openMachine(d), '', 'monitor']];
   if (d.ssh) items.push(['Open terminal', () => startTerm(d), '', 'terminal']);
   if (d.mac) items.push(['Wake up', () => wake(d), '', 'power']);
@@ -155,6 +161,7 @@ async function openCtrl(d) {
 for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { tab = b.dataset.g; store.set('fleetTab', tab); render(); };
 // One way to add a machine, the same on a phone, in the browser and on a computer.
 function addFlow() {
+  if (tab === 'printer') return addPrinterFlow();
   const pc = tab === 'pc';
   ask(pc ? 'Add a computer' : 'Add a server', [['Paste the link here']], 'Add', ([v]) => (v ? handleScan(v) : toast('Paste the link first, or scan the code.', 3000, '')), { sub: 'On the machine, run  fleet-qr --link  and paste what it shows.' });
   const p = $('panel'), cancel = p.querySelector('.cancel');
@@ -167,6 +174,7 @@ $('help').onclick = () => intro(false);
 // ---------- edit ----------
 const f = () => $('form').elements;
 function edit(d) {
+  if (isPrinter(d)) return editPrinter(d);
   editing = d; const e = f();
   $('adv').hidden = true; $('e-more').hidden = false; $('e-more').onclick = () => { $('adv').hidden = false; $('e-more').hidden = true; };
   const v = d || { kind: 'Linux', ssh: true, sshPort: 22, group: tab };
@@ -299,6 +307,15 @@ if (window.visualViewport) window.visualViewport.addEventListener('resize', vv);
 window.addEventListener('resize', vv);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('list').hidden) refreshStatus(); });
 setInterval(() => { if (!$('list').hidden && !document.hidden) refreshStatus(); }, 15000);
+// a print moves on faster than that: while the Printers tab is up, ask the printers more often
+let printersBusy = false;
+setInterval(async () => {
+  if ($('list').hidden || document.hidden || tab !== 'printer' || printersBusy) return;
+  printersBusy = true;
+  try { await Promise.all(devices.filter(isPrinter).map((d) => refreshPrinter(d).catch(() => {}))); } catch {}
+  printersBusy = false;
+  if (!$('list').hidden && tab === 'printer' && $('sheet').hidden) render();
+}, 4000);
 
 // ---------- small dialogs ----------
 // fields: [placeholder, value, inputMode, type]; go(values, rememberChecked)
@@ -462,7 +479,7 @@ function queueSync() { clearTimeout(syncT); syncT = setTimeout(() => syncUp(fals
 async function syncUp(manual) {
   if (isDesktop || !window.FleetNative) return;
   const dl = await invoke('desktop_link').catch(() => null); if (!dl) return;
-  const list = (await invoke('list_devices').catch(() => [])).map((d) => ({ ...d, pass: '', key: '', hostKey: '' }));
+  const list = (await invoke('list_devices').catch(() => [])).map((d) => ({ ...d, pass: '', key: '', hostKey: '', printerKey: '' }));
   if (!list.length) return manual && toast('Add a computer first, then send it.', 3500, '');
   try {
     await invoke('phone_sync_devices', { devices: list });

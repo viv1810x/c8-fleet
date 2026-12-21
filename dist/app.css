@@ -423,3 +423,37 @@ body:not(.desktop) .tsec[hidden]{display:none}
 /* with a mouse and keyboard the remote screen fills the window, with a slim row of special keys under it */
 body.mouse #v-keys{display:flex}
 body.mouse #v-canvas{cursor:crosshair}
+
+/* ---------- 3D printers ---------- */
+#tabs button{min-width:0}#tabs .lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+@media(max-width:400px){#tabs button{font-size:14px;gap:5px;padding:10px 3px}#tabs .n{padding:1px 6px;min-width:18px}}
+.st.warn{color:var(--warn)}.st.warn i{background:var(--warn)}
+.card .bar-s{margin-top:7px;height:4px}
+.bar-s.big{height:8px;border-radius:4px;margin-top:14px}.bar-s.big i{border-radius:4px;transition:width .6s}
+.bar-s.paused i{background:var(--warn)}
+.pp-top{display:flex;align-items:center;gap:14px}
+.pp-pct{font-size:40px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1;flex:none}
+.pp-t{min-width:0;flex:1}.pp-state{font-size:17px;font-weight:600}
+.pp-file{font-size:14px;color:var(--tx2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.pp-meta{font-size:13.5px;color:var(--tx2);margin-top:10px;font-variant-numeric:tabular-nums}
+.pp-msg{font-size:14px;color:var(--tx2);margin-top:10px;line-height:1.45}.pp-msg.bad{color:var(--warn)}
+.pp-temps{margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(96px,1fr))}.pp-temps .stat b{font-size:19px;font-variant-numeric:tabular-nums}
+.pp-btns{display:flex;gap:10px;margin-top:14px}.pp-btns .btn,.pp-btns .btn.danger{flex:1;margin:0;width:auto;padding:13px 10px;font-size:15px}
+.pv{position:relative;aspect-ratio:1/1;background:#0f1217;border-radius:12px;overflow:hidden}
+.pv.cam{aspect-ratio:4/3;background:#000}
+.pv img{width:100%;height:100%;object-fit:contain;display:block}
+.pv-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:18px;color:#9aa3b5;font-size:14px;line-height:1.45}
+.pv-foot{display:flex;align-items:center;gap:10px;margin-top:10px}.pv-cap{flex:1;font-size:13px;color:var(--tx2);min-width:0;font-variant-numeric:tabular-nums}
+.pv-foot .seg{flex:none;width:140px}
+.pup{margin-bottom:14px}.pup-t{font-size:14px;color:var(--tx2)}.pup .bar-s.big{margin-top:8px}
+.psec .mc>h3 button[hidden]{display:none}
+.pwait{display:flex;align-items:center;gap:14px;padding:16px 4px;color:var(--tx2);font-size:15px}
+.pwait .spin{width:24px;height:24px;border:3px solid var(--s3);border-top-color:var(--acc);border-radius:50%;animation:sp .9s linear infinite;flex:none}
+.panel .pbody{max-height:min(68vh,620px);overflow-y:auto;scrollbar-width:none}.panel .pbody::-webkit-scrollbar{display:none}
+.panel .prow2 span{display:block;min-width:0}.panel .prow2 small{display:block;font-size:12.5px;color:var(--tx2);font-weight:400;margin-top:2px}
+.panel .prow2.have{opacity:.5}
+.panel .pf{display:block;margin-bottom:6px}.panel .pf[hidden]{display:none}
+.panel .pf>span{display:block;font-size:12.5px;color:var(--tx3);margin:8px 4px 5px;font-weight:600}
+.panel .pf input{margin-bottom:0}
+.panel .pf select{display:block;width:100%;background:var(--s2);border-radius:12px;padding:14px;text-align:left;direction:ltr;border:1px solid transparent}
+.panel .pnote2{font-size:13px;color:var(--tx3);margin:6px 4px 4px;line-height:1.4}

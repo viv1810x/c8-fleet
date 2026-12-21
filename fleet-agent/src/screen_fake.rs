@@ -154,7 +154,8 @@ impl Run {
     fn note(&self, what: String) {
         if let Some(path) = std::env::var_os("FLEET_FAKE_LOG") {
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                let _ = writeln!(f, "{} {what}", self.began.elapsed().as_millis());
+                // one write per line, so lines stay whole even if two events were ever applied at once
+                let _ = f.write_all(format!("{} {what}\n", self.began.elapsed().as_millis()).as_bytes());
             }
         }
     }

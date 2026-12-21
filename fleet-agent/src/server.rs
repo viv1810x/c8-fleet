@@ -2,7 +2,7 @@
 use crate::{screen, sys};
 use fleet_proto::{accept, Key, Msg, PORT};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use serde_json::{json, Value};
@@ -79,8 +79,8 @@ const STUCK: Duration = Duration::from_secs(5);
 struct Conn {
     ctl: mpsc::UnboundedSender<Ctl>,
     run: Mutex<Option<Arc<screen::Run>>>,
-    /// Mouse and keyboard requests, applied one after the other in the order they came.
-    input: mpsc::UnboundedSender<(u32, String, Value)>,
+    /// The app has gone: input that is still waiting is not applied any more.
+    gone: AtomicBool,
     /// Keys (true) and mouse buttons (false) the app is holding down right now.
     held: std::sync::Mutex<Vec<(bool, i32)>>,
     /// Forwarded TCP connections (SSH from the app): channel number -> bytes to write to the local socket.
@@ -109,7 +109,7 @@ pub async fn serve(key: Key) -> std::io::Result<()> {
 async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
     let (ctl_tx, mut ctl_rx) = mpsc::unbounded_channel::<Ctl>();
     let (input_tx, mut input_rx) = mpsc::unbounded_channel::<(u32, String, Value)>();
-    let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), input: input_tx, held: Default::default(), chans: Default::default(), next_ch: AtomicU32::new(1) });
+    let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), gone: AtomicBool::new(false), held: Default::default(), chans: Default::default(), next_ch: AtomicU32::new(1) });
 
     let writer = tokio::spawn(async move {
         let mut frames: Option<broadcast::Receiver<Arc<screen::Frame>>> = None;
@@ -167,7 +167,7 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
     // Mouse and keyboard: one at a time, in order. (Each as its own task could let a click
     // overtake the pointer move before it, or Enter overtake the text typed before it.)
     let conn2 = conn.clone();
-    let input = tokio::spawn(async move {
+    let mut input = tokio::spawn(async move {
         let mut next: Option<(u32, String, Value)> = None;
         loop {
             let (id, method, params) = match next.take() {
@@ -177,6 +177,9 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
                     None => break,
                 },
             };
+            if conn2.gone.load(Ordering::Relaxed) {
+                break;
+            }
             // pointer positions that queued up (the link stalled for a moment): only the last one matters
             if method == "in.move" && id == 0 {
                 if let Ok(n) = input_rx.try_recv() {
@@ -214,7 +217,7 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
                 continue;
             }
             if method.starts_with("in.") {
-                let _ = conn.input.send((id, method, params));
+                let _ = input_tx.send((id, method, params));
                 continue;
             }
             let conn = conn.clone();
@@ -227,7 +230,13 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
         }
     }
     conn.chans.lock().unwrap().clear();
-    input.abort();
+    // The input task finishes the event it is in the middle of (cut off between a key's press and
+    // its release, the key would stay down) and drops what is still waiting.
+    conn.gone.store(true, Ordering::Relaxed);
+    drop(input_tx);
+    if tokio::time::timeout(Duration::from_secs(3), &mut input).await.is_err() {
+        input.abort();
+    }
     if let Some(run) = conn.run.lock().await.take() {
         let_go(&conn, &run).await;
         screen::release(&run).await;
@@ -356,6 +365,9 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
                 }
                 "in.text" => {
                     for ch in p["text"].as_str().unwrap_or("").chars() {
+                        if conn.gone.load(Ordering::Relaxed) {
+                            break; // the app left in the middle of a long text
+                        }
                         let sym: i32 = match ch {
                             '\n' => 0xff0d,
                             '\t' => 0xff09,

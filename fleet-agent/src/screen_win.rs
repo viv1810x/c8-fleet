@@ -599,6 +599,8 @@ impl Capture {
     /// Ok(true): the picture changed. Ok(false): it did not (waited up to `wait` for a change, when
     /// Windows can tell us). Err: there is no picture to be had right now (locked, no monitor).
     fn update(&mut self, wait: Duration) -> Result<bool, ()> {
+        // what this round costs; a picture where only the pointer moved needs no reading or shrinking
+        (self.t_read, self.t_shrink) = (Duration::ZERO, Duration::ZERO);
         if self.dup.is_none() && Instant::now() >= self.try_dup {
             match Dup::open(&self.m) {
                 Ok(d) => {
@@ -626,7 +628,9 @@ impl Capture {
             let r = d.next(wait.as_millis() as u32, always, &mut |p, pitch| unsafe { self.shrink(p, pitch, sw, sh) });
             match r {
                 Ok(changed) => {
-                    self.t_read = d.took;
+                    if changed {
+                        self.t_read = d.took;
+                    }
                     self.dup = Some(d);
                     if self.have {
                         return Ok(changed);

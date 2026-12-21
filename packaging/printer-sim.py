@@ -500,7 +500,11 @@ def md5(s):
 
 
 class PrusaLink(H):
-    apikey = True
+    apikey, raw = True, False
+
+    def dl(self, path):
+        # PrusaLink on a Raspberry Pi hands files out under /api/files/.../raw, the built-in one under the path itself
+        return '/api/files/usb/' + path + '/raw' if self.raw else '/usb/' + path
 
     def signed_in(self, m):
         P = self.P
@@ -526,7 +530,7 @@ class PrusaLink(H):
         if path in P.dirs:
             return {'name': n, 'display_name': n, 'type': 'FOLDER', 'read_only': False, 'm_timestamp': 0}
         return {'name': n, 'display_name': n, 'type': 'PRINT_FILE', 'read_only': False, 'size': len(P.files[path]), 'm_timestamp': P.times.get(path, 0),
-                'refs': {'download': '/usb/' + path, 'icon': None, 'thumbnail': None}}
+                'refs': {'download': self.dl(path), 'icon': None, 'thumbnail': None}}
 
     def route(self, m):
         P, p = self.P, self.p
@@ -550,7 +554,7 @@ class PrusaLink(H):
                 return self.out(204)
             d, n = (P.path.rsplit('/', 1) + [''])[:2] if '/' in P.path else ('', P.path)
             return self.out(200, {'id': P.job_id, 'state': 'PRINTING', 'progress': round(pr * 100), 'time_remaining': int(P.duration - P.elapsed()), 'time_printing': int(P.elapsed()),
-                                  'file': {'name': n, 'display_name': n, 'path': ('/usb/' + d).rstrip('/'), 'display_path': ('/usb/' + d).rstrip('/'), 'size': P.size(), 'm_timestamp': P.times.get(P.path, 0), 'refs': {'download': '/usb/' + P.path}}})
+                                  'file': {'name': n, 'display_name': n, 'path': ('/usb/' + d).rstrip('/'), 'display_path': ('/usb/' + d).rstrip('/'), 'size': P.size(), 'm_timestamp': P.times.get(P.path, 0), 'refs': {'download': self.dl(P.path)}}})
         if p.startswith('/api/v1/job/'):
             bits = p.split('/')
             if not P.busy() or bits[4] != str(P.job_id):
@@ -586,7 +590,10 @@ class PrusaLink(H):
             if m == 'DELETE':
                 r = P.remove(path)
                 return self.out(204) if not r else self.out(409)
-        if p.startswith('/usb/') and m == 'GET':
+        if self.raw and p.startswith('/api/files/usb/') and p.endswith('/raw') and m == 'GET':
+            path = p[len('/api/files/usb/'):-4]
+            return self.out(200, P.files[path], 'application/octet-stream') if path in P.files else self.out(404)
+        if not self.raw and p.startswith('/usb/') and m == 'GET':
             path = p[5:]
             return self.out(200, P.files[path], 'application/octet-stream') if path in P.files else self.out(404)
         return self.out(404)
@@ -766,6 +773,7 @@ def main():
     ap.add_argument('--moonraker-key', default='', help='make the Klipper printer ask for this key')
     ap.add_argument('--digest-only', action='store_true', help='PrusaLink: take the password only by Digest, not as a key')
     ap.add_argument('--resin', action='store_true', help='SDCP: be a resin printer (Saturn) instead of a Centauri Carbon')
+    ap.add_argument('--prusa-raw', action='store_true', help='PrusaLink: hand files out the way PrusaLink on a Raspberry Pi does')
     ap.add_argument('--bare-names', action='store_true', help='SDCP: want file names without their folder when starting')
     ap.add_argument('--samples', default='', metavar='DIR')
     ap.add_argument('--spread', action='store_true', help='one address each, as on a real network: Klipper 127.0.0.1, OctoPrint 127.0.0.2, Prusa 127.0.0.3, Elegoo 127.0.0.4')
@@ -787,7 +795,7 @@ def main():
     if a.prusalink:
         Control.printers['prusalink'] = P = Printer('prusalink', a.duration, a.key)
         P.camera = False  # most have none; tests switch one on
-        serve(PrusaLink, a.prusalink, P, host=at(3), apikey=not a.digest_only)
+        serve(PrusaLink, a.prusalink, P, host=at(3), apikey=not a.digest_only, raw=a.prusa_raw)
     if a.sdcp:
         Control.printers['sdcp'] = P = Printer('sdcp', a.duration)
         if a.resin:

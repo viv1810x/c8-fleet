@@ -247,14 +247,16 @@ def main():
         sim.stop()
 
     # PrusaLink that takes its password only the older way, and a camera on it
-    sim = Sim('--digest-only')
+    sim = Sim('--digest-only', '--prusa-raw')
     try:
-        print('\nprusalink, password by Digest only')
+        print('\nprusalink, password by Digest only, files handed out the way a Raspberry Pi does')
         c = cfg('prusalink')
         check('signs in', run(c, 'status')['state'] == 'idle')
         done = run(c, 'send', os.path.join(TMP, 'samples', 'cube.gcode'), 'print', '')
         st = wait_state(c, 'printing')
         check('sends a file and prints it', done['phase'] == 'done' and st['file'] == 'cube.gcode', (done, st))
+        v = run(c, 'picture', os.path.join(TMP, 'prusa-raw.jpg'), {'file': 'usb/cube.gcode', 'whole': True})
+        check('draws a stored file from where this printer hands files out', v.get('state') == 'ready' and v.get('layers', 0) > 1, v)
         check('a wrong password is still reported', run(cfg('prusalink', printerKey='nope'), 'status').get('needsKey') is True)
         check('"name:password" picks the name', run(cfg('prusalink', printerKey='maker:sim-key'), 'status')['online'] is True)
         out = os.path.join(TMP, 'prusa-cam.png')

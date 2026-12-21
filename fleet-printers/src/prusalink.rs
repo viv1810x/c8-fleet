@@ -126,6 +126,9 @@ impl Driver for Prusa {
                 continue;
             }
             let kind = c["type"].as_str().unwrap_or("");
+            if let Some(dl) = c["refs"]["download"].as_str().filter(|d| d.starts_with('/')) {
+                cache_put(&format!("{}|dl|{p}/{short}", self.tag), json!(dl));
+            }
             let e = json!({"n": c["display_name"].as_str().unwrap_or(short), "d": kind == "FOLDER", "s": c["size"].as_u64().unwrap_or(0), "t": c["m_timestamp"].as_u64().unwrap_or(0), "p": format!("{p}/{short}"), "k": kind == "PRINT_FILE"});
             if kind == "FOLDER" {
                 dirs.push(e);
@@ -185,7 +188,11 @@ impl Driver for Prusa {
 
     fn gcode(&self, path: &str) -> Result<(Box<dyn Read + Send>, u64), String> {
         let p = path.trim_matches('/');
-        let url = cache_get(&format!("{}|dl|{p}", self.tag), 86_400).and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| format!("/{}", enc(p, false)));
+        // where the printer serves this file from: it says so itself (in the folder's list, in the job, or when asked
+        // about the file); only a printer that does not say gets the path itself tried
+        let known = cache_get(&format!("{}|dl|{p}", self.tag), 86_400).and_then(|v| v.as_str().map(String::from));
+        let asked = || self.h.json("GET", &format!("/api/v1/files/{}", enc(p, false)), None).ok().and_then(|v| v["refs"]["download"].as_str().filter(|d| d.starts_with('/')).map(String::from));
+        let url = known.or_else(asked).unwrap_or_else(|| format!("/{}", enc(p, false)));
         let resp = http(&self.base, &self.key, 30).raw("GET", &url, None, &[]).map_err(|f| self.say(f))?;
         let len = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
         Ok((Box::new(resp.into_reader()), len))

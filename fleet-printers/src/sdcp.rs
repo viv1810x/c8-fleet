@@ -439,7 +439,11 @@ impl Driver for Sdcp {
             Some(folder) => json!({"FileList": [], "FolderList": [folder]}),
             None => json!({"FileList": [path], "FolderList": []}),
         };
-        ack(259, &self.ask(259, d, 10)?)?;
+        let a = self.ask(259, d, 10)?;
+        ack(259, &a)?;
+        if a["ErrData"].as_array().map_or(false, |e| !e.is_empty()) {
+            return Err("The printer could not delete that. It may be the file being printed.".into());
+        }
         let _ = std::fs::remove_file(kept(&self.c, path));
         Ok(())
     }

@@ -2,7 +2,7 @@
 # End-to-end check of the printer screens (run it through test-printer-ui.sh, which starts everything):
 #   the real Fleet page in headless Chrome -> Fleet Web -> the pretend printers of printer-sim.py,
 #   and for "through a computer at home" -> Fleet Web -> a Fleet Agent -> the pretend printers.
-# It finds and adds the five kinds of printer the way a person would (tapping what the page shows),
+# It finds and adds the six kinds of printer the way a person would (tapping what the page shows),
 # sends a file and prints it, watches the progress, the model picture and the camera, pauses, cancels,
 # deletes, and checks what the pretend printers were actually told.
 # Usage: test-printer-ui.py <Fleet Web address> <control address of the pretend printers> <the same, of the far printer> <folder with sample files> <empty folder for the browser> [folder for screenshots]
@@ -31,6 +31,7 @@ def gave_up():
             ev("[...document.querySelectorAll('.screen')].filter((x) => !x.hidden).map((x) => x.id).join()"),
             (ev("$('sheet').hidden ? '' : $('panel').textContent") or '')[:240], toast()[:240],
             (ev("$('machine').hidden ? '' : document.querySelector('#m-body .mhead').textContent + ' / ' + document.querySelector('#m-body .pp-state').textContent + ' / ' + document.querySelector('#m-body .pp-msg').textContent") or '')[:240]))
+        print('      printers: ' + (ev("devices.filter((x) => x.printer).map((x) => x.printer + (x.via ? ' through a computer' : ' directly')).join(', ')") or ''))
     except Exception as e:
         print('      (could not ask the page: %s)' % e)
     finish()
@@ -154,9 +155,9 @@ shot('01-empty')
 
 # ---- 2. finding printers ----
 click('#ecta')
-wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 5"), 'the printers that were found: ' + text_of('#panel'), 30)
+wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 6"), 'the printers that were found: ' + text_of('#panel'), 30)
 found = ev("[...document.querySelectorAll('#panel .prow2')].map((b) => b.textContent)")
-check('finds all five kinds of printer on the network', len(found) == 5 and all(any(k in f for f in found) for k in ('Klipper', 'OctoPrint', 'Prusa', 'Elegoo', 'Bambu Lab')), ' | '.join(found))
+check('finds all six kinds of printer on the network', len(found) == 6 and all(any(k in f for f in found) for k in ('Klipper', 'OctoPrint', 'Prusa', 'Elegoo', 'Bambu Lab', 'Creality')), ' | '.join(found))
 check('a Bambu Lab printer is listed by the name it announces', any(f.startswith('Sim P1S') and 'Bambu Lab P1S' in f for f in found), ' | '.join(found))
 mark = ev("(() => { const a = document.querySelector('#panel .pmarks a'); return a ? a.textContent + '|' + a.href + '|' + document.querySelector('#panel .pmarks').textContent : ''; })()")
 check('other makers\' names come with the note that Fleet is independent, and the trademark line links to its owner', mark.startswith('OctoPrint is a registered trademark|https://octoprint.org') and 'not made, supported or endorsed' in mark, mark[:120])
@@ -219,9 +220,16 @@ wait_for(lambda: state() == 'Ready', 'its state: ' + state())
 check('Bambu Lab: and shows that it is ready', 'Bambu Lab' in text_of('#m-body .mhead .s'), text_of('#m-body .mhead .s'))
 
 ev("$('m-back').click()")
-wait_for(lambda: ev("document.querySelectorAll('#cards .card').length === 5"), 'five cards')
-check('the list shows the five printers and counts them', text_of('#tabs button.on .n') == '5' and 'OctoPrint is a registered trademark' in text_of('#cards .pmarks'))
-wait_for(lambda: all(printer(k)['via'] for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp', 'bambu')), 'the way through the computer at home to be found', 30)
+click('#add')
+click('#panel .prow2', 'Creality', timeout=30)
+wait_for(lambda: printer('creality') and ev("!$('machine').hidden && cur.printer === 'creality'"), 'the Creality printer to be added: ' + toast())
+check('a Creality printer is added with one tap, under its own name', printer('creality')['name'] == 'K1C-SIM1' and printer('creality')['key'] is False, str(printer('creality')))
+wait_for(lambda: state() == 'Ready', 'its state: ' + state())
+
+ev("$('m-back').click()")
+wait_for(lambda: ev("document.querySelectorAll('#cards .card').length === 6"), 'six cards')
+check('the list shows the six printers and counts them', text_of('#tabs button.on .n') == '6' and 'OctoPrint is a registered trademark' in text_of('#cards .pmarks'))
+wait_for(lambda: all(printer(k)['via'] for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp', 'bambu', 'creality')), 'the way through the computer at home to be found', 30)
 check('a computer at home that also reaches the printers is found by itself', True)
 shot('04-list')
 
@@ -337,7 +345,7 @@ check('the list shows the print: percent, time left, file, a bar', card.startswi
 shot('09-list-printing')
 
 # ---- 9. the other kinds, the same way ----
-for kind, label in (('octoprint', 'OctoPrint'), ('prusalink', 'Prusa'), ('bambu', 'Bambu Lab'), ('sdcp', 'Elegoo')):
+for kind, label in (('octoprint', 'OctoPrint'), ('prusalink', 'Prusa'), ('bambu', 'Bambu Lab'), ('creality', 'Creality'), ('sdcp', 'Elegoo')):
     open_printer(kind)
     click('#m-body .tabs2 button', 'Files')
     wait_for(lambda: ev("document.querySelectorAll('#m-body .flist .fr').length >= 3"), label + ': its files')
@@ -398,16 +406,26 @@ click('#panel button', 'Cancel the print')
 wait_for(lambda: state() == 'Stopped', 'Bambu Lab: the print to stop: ' + state())
 check('Bambu Lab: once the printer allows it again, the print is cancelled', control('/state')['bambu']['state'] == 'cancelled', control('/state')['bambu']['state'])
 
+# ---- 9c. Creality: the printer asks every few seconds whether anyone is there, and hangs up on silence ----
+open_printer('creality')
+wait_for(lambda: state() == 'Stopped', 'Creality: its state: ' + state())
+time.sleep(13)
+check('Creality: Fleet answers the printer\'s "is anyone there", so the printer never hangs up on it', 'unanswered' not in control('/log')['creality'] and state() == 'Stopped', str(control('/log')['creality'][-4:]))
+click('#m-body .tabs2 button', 'Files')
+wait_for(lambda: ev("document.querySelectorAll('#m-body .flist .fr').length >= 3"), 'Creality: its files')
+rows = ev("[...document.querySelectorAll('#m-body .flist .fr .fn')].map((x) => x.textContent)")
+check('Creality: its files are listed in one go, the newest first', rows == ['small.gcode', 'vase.gcode', 'cube.gcode', 'parts/bracket.gcode'], str(rows))
+
 # ---- 10. a printer this device cannot reach itself: found and used through a computer that can ----
 ev("$('m-back').click()")
 pc = ev("devices.find((x) => x.name === 'Workshop PC').id")
 click('#add')
-wait_for(lambda: ev("document.querySelectorAll('#panel .prow2.have').length === 5"), 'what is found from here', 30)
+wait_for(lambda: ev("document.querySelectorAll('#panel .prow2.have').length === 6"), 'what is found from here', 30)
 check('a printer on another network is not found from here', 'cabin-printer' not in text_of('#panel'))
 click('#panel button', 'Look from one of my computers')
 click('#panel button', 'Workshop PC')
-wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 6"), 'what the computer found', 30)
-check('but a computer on that network finds it', 'cabin-printer' in text_of('#panel') and ev("document.querySelectorAll('#panel .prow2.have').length") == 5, text_of('#panel')[:160])
+wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 7"), 'what the computer found', 30)
+check('but a computer on that network finds it', 'cabin-printer' in text_of('#panel') and ev("document.querySelectorAll('#panel .prow2.have').length") == 6, text_of('#panel')[:160])
 click('#panel .prow2', 'cabin-printer')
 wait_for(lambda: far() and ev("!$('machine').hidden && cur.host === '127.0.0.5'") and 'through Workshop PC' in text_of('#m-body .mhead .s'), 'the far printer to be added')
 wait_for(lambda: state() == 'Ready', 'its state: ' + state())
@@ -473,7 +491,7 @@ ev("$('m-edit').click()")
 click('#panel button', 'Remove this printer')
 click('#panel button', 'Remove')
 wait_for(lambda: not printer('prusalink') and ev("!$('list').hidden"), 'the printer to go')
-check('a printer can be removed', text_of('#tabs button.on .n') == '5', text_of('#tabs button.on .n'))
+check('a printer can be removed', text_of('#tabs button.on .n') == '6', text_of('#tabs button.on .n'))
 
 # ---- 12. things going wrong ----
 control('/set', {'kind': 'moonraker', 'klippy': 'shutdown'})

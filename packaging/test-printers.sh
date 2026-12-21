@@ -10,7 +10,7 @@ cargo test --quiet --manifest-path fleet-printers/Cargo.toml
 echo "== building the command-line helper"
 cargo build --quiet --release --manifest-path fleet-printers/Cargo.toml --example printer
 
-echo "== every request, against four pretend printers"
+echo "== every request, against six pretend printers"
 SCRATCH=$(mktemp -d)
 trap 'rm -rf "$SCRATCH"' EXIT
 python3 packaging/test-printers.py fleet-printers/target/release/examples/printer "$SCRATCH"

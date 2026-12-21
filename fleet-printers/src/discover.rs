@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PORTS: [u16; 4] = [7125, 80, 5000, 8883];
+const PORTS: [u16; 5] = [7125, 80, 5000, 8883, 9999];
 
 /// This machine's address on the local network (no packet is sent to find it).
 fn local_v4() -> Option<Ipv4Addr> {
@@ -76,6 +76,9 @@ fn identify(host: &str, port: u16) -> Option<Value> {
     if port == 8883 {
         return crate::bambu::probe(host, port);
     }
+    if port == 9999 {
+        return crate::creality::probe(host, port);
+    }
     let h = Http::new(format!("http://{host}:{port}"), 3);
     let res = |v: Value| if v["result"].is_object() { v["result"].clone() } else { v };
     // Klipper's Moonraker, on its own port or behind the printer's web page
@@ -117,6 +120,8 @@ fn identify(host: &str, port: u16) -> Option<Value> {
         }
         // nothing there speaks HTTP: a Bambu Lab printer whose port is not the usual one?
         Err(f) if f.status == 0 => crate::bambu::probe(host, port),
+        // a Creality printer whose port is not the usual one (only asked on a port that was typed in)
+        Err(f) if f.status == 404 && !PORTS.contains(&port) => crate::creality::probe(host, port),
         _ => None,
     }
 }
@@ -129,8 +134,9 @@ fn tidy(mut all: Vec<Value>) -> Vec<Value> {
         ("sdcp", _) => 2,
         // (its own place in the order, so that the same printer found twice ends up side by side)
         ("bambu", _) => 3,
-        ("octoprint", _) => 4,
-        _ => 5,
+        ("creality", _) => 4,
+        ("octoprint", _) => 5,
+        _ => 6,
     };
     all.sort_by_key(|e| (e["host"].as_str().unwrap_or("").to_string(), rank(e)));
     all.dedup_by(|b, a| a["host"] == b["host"] && (a["printer"] == b["printer"] || a["printer"] == "moonraker"));
@@ -239,7 +245,7 @@ pub fn probe(input: &str) -> R {
     if let Some(e) = hint.and_then(|p| found.iter().find(|e| e["port"].as_u64() == Some(p as u64))) {
         return Ok(e.clone());
     }
-    tidy(found).into_iter().next().ok_or_else(|| format!("No printer answered at {host}. Fleet knows Klipper (Moonraker), OctoPrint, PrusaLink, Elegoo and Bambu Lab printers; check the address and that the printer is on."))
+    tidy(found).into_iter().next().ok_or_else(|| format!("No printer answered at {host}. Fleet knows Klipper (Moonraker), OctoPrint, PrusaLink, Elegoo, Bambu Lab and Creality printers; check the address and that the printer is on."))
 }
 
 #[cfg(test)]

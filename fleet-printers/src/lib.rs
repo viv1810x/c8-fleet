@@ -11,6 +11,7 @@
 //!   prusalink  printers that run PrusaLink
 //!   sdcp       Elegoo printers that speak SDCP, version 3
 //!   bambu      Bambu Lab printers, in their local-network mode
+//!   creality   Creality printers with the maker's own software (K1 family, Ender-3 V3 family)
 //!
 //! Written from the published descriptions of those interfaces; none of their code is used here.
 //!
@@ -24,6 +25,7 @@ use std::{
 
 mod bambu;
 mod cam;
+mod creality;
 mod discover;
 mod ftps;
 pub mod gcode;
@@ -93,6 +95,7 @@ pub(crate) fn driver(c: &Cfg) -> Result<Box<dyn Driver>, String> {
         "prusalink" => Box::new(prusalink::Prusa::new(c)),
         "sdcp" => Box::new(sdcp::Sdcp::new(c)),
         "bambu" => Box::new(bambu::Bambu::new(c)),
+        "creality" => Box::new(creality::Creality::new(c)),
         k => return Err(format!("Fleet does not know printers of the kind \"{k}\"")),
     })
 }

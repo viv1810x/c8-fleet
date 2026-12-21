@@ -8,7 +8,7 @@
 //
 // This file only defines things; app.js (loaded after it) calls in.
 
-const PKIND = { moonraker: 'Klipper', octoprint: 'OctoPrint', prusalink: 'Prusa', sdcp: 'Elegoo', bambu: 'Bambu Lab' };
+const PKIND = { moonraker: 'Klipper', octoprint: 'OctoPrint', prusalink: 'Prusa', sdcp: 'Elegoo', bambu: 'Bambu Lab', creality: 'Creality' };
 // what a printer's password is called, and where the person finds it
 const pKeyName = (d) => (d.printer === 'prusalink' ? 'password' : d.printer === 'bambu' ? 'access code' : 'key');
 const pKeyTitle = (d) => (d.printer === 'prusalink' ? 'PrusaLink password' : d.printer === 'bambu' ? 'Access code' : 'API key');
@@ -32,7 +32,7 @@ const fmtWhen = (t) => { if (!t) return ''; const d = new Date(t * 1000), now = 
 function perr(e, d) {
   const s = String((e && e.message) || e || '');
   if (/unknown (request|method)|printer\.call/i.test(s)) return 'That computer runs an older Fleet Agent. Update Fleet Agent on it (1.2 or newer) to reach printers through it.';
-  if (/does not know printers of the kind/i.test(s) && d && d.via) return 'That computer runs an older Fleet Agent, which does not know this kind of printer yet. Update Fleet Agent on it.';
+  if (/does not know printers of the kind/i.test(s) && d && d.via) return 'That computer runs an older Fleet Agent, which does not know this kind of printer yet. Update Fleet Agent on it (1.3 or newer).';
   if (s.startsWith('AGENT:')) return agentErr(s, d && devices.find((x) => x.id === d.via));
   return s.length > 260 ? s.slice(0, 260) + '…' : s || 'Something went wrong';
 }
@@ -77,7 +77,7 @@ function pSnap(d) {
 function pMarks(octoOnly) {
   const el = document.createElement('div'); el.className = 'pmarks';
   el.append(octoOnly ? 'Fleet can be used with OctoPrint. It is an independent app, not made or supported by the OctoPrint project. '
-    : 'Fleet can be used with printers that run Klipper (through Moonraker), OctoPrint or PrusaLink, and with Elegoo and Bambu Lab printers. It is an independent app, not made, supported or endorsed by any of them; their names belong to their owners. ');
+    : 'Fleet can be used with printers that run Klipper (through Moonraker), OctoPrint or PrusaLink, and with Elegoo, Bambu Lab and Creality printers. It is an independent app, not made, supported or endorsed by any of them; their names belong to their owners. ');
   const a = document.createElement('a'); a.textContent = 'OctoPrint is a registered trademark'; a.href = 'https://octoprint.org'; a.target = '_blank'; a.rel = 'noopener';
   a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); invoke('open_url', { url: 'https://octoprint.org' }).catch(() => {}); };
   el.append(a, '.');
@@ -216,7 +216,8 @@ async function findVia(d) {
   const ok = await Promise.all(pAgents().map(async (a) => { try { const st = await pVia(a.id, pcfg(d), 'status', { adding: true }); return st && st.online !== false ? a : null; } catch { return null; } }));
   const a = ok.find(Boolean), now = devices.find((x) => x.id === d.id);
   if (!a || !now || now.via) return;
-  try { await invoke('save_device', { device: { ...now, via: a.id } }); now.via = a.id; d.via = a.id; toast('Away from home, Fleet reaches ' + pName(d) + ' through ' + pName(a) + '.', 5000, ''); } catch {}
+  // (the list may have been read anew while this was being saved: the printer as it is in the list now gets it too)
+  try { await invoke('save_device', { device: { ...now, via: a.id } }); for (const x of [now, d, devices.find((y) => y.id === d.id)]) if (x) x.via = a.id; toast('Away from home, Fleet reaches ' + pName(d) + ' through ' + pName(a) + '.', 5000, ''); } catch {}
 }
 
 // ---------- the printer's settings ----------

@@ -12,7 +12,7 @@ import json, os, subprocess, sys, tempfile, time, urllib.request
 TOOL = sys.argv[1]
 TMP = sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp(prefix='fleet-printers-')
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORTS = {'moonraker': 47125, 'octoprint': 45000, 'prusalink': 48080, 'sdcp': 3030, 'bambu': 48883}
+PORTS = {'moonraker': 47125, 'octoprint': 45000, 'prusalink': 48080, 'sdcp': 3030, 'bambu': 48883, 'creality': 49999}
 CONTROL = 47999
 BOARD = '0001c0ffee000001'
 SERIAL, SSDP = '01P00A0SIM00001', 42021
@@ -84,6 +84,7 @@ def everything(kind, resin=False):
     c = cfg(kind)
     sample = lambda n: os.path.join(TMP, 'samples', n)
     ext = '.3mf' if kind == 'bambu' else ''  # these print zipped files with the G-code inside
+    flat = kind == 'creality'  # these list all their files in one go, with no folders to open
     print('\n%s%s' % (kind, ' (resin)' if resin else ''))
     st = run(c, 'status')
     check('says it is idle', st['online'] and st['state'] == 'idle' and st['kind'] == kind, st)
@@ -93,6 +94,9 @@ def everything(kind, resin=False):
     root = run(c, 'files', {'path': ''})
     if resin:
         check('lists its storage', names(root) == ['tower.ctb', 'rook.goo'], names(root))
+    elif flat:
+        check('lists its storage, newest file first', names(root) == ['vase.gcode', 'cube.gcode', 'parts/bracket.gcode'], names(root))
+        check('says what can be printed', all(i.get('k') and not i['d'] for i in root['items']), root['items'])
     else:
         check('lists its storage, folders first, newest file first', names(root) == ['parts', 'vase.gcode' + ext, 'cube.gcode' + ext], names(root))
         check('the top folder has no way up', root['parent'] is None, root)
@@ -165,7 +169,7 @@ def everything(kind, resin=False):
     check('deletes a file', up_name not in names(run(c, 'files', {'path': root['path']})))
     missing = run(c, 'start', {'path': sent['p']}, ok=False)
     check('says so when a file is not there', missing != '', missing)
-    if not resin and kind != 'sdcp':
+    if not resin and not flat and kind != 'sdcp':
         run(c, 'delete', {'path': root['items'][0]['p'] + '/'})
         check('deletes a folder', 'parts' not in names(run(c, 'files', {'path': root['path']})))
 
@@ -198,7 +202,7 @@ def everything(kind, resin=False):
     e = run(dict(c, printerPort=1), 'files', {'path': ''}, ok=False)
     check('and gives a reason for other requests', 'Cannot reach' in e or 'cannot' in e.lower(), e)
     found = run({}, 'probe', {'host': '127.0.0.1:%d' % PORTS[kind]})
-    check('is recognised from its address alone', found['printer'] == kind and (kind != 'sdcp' or found['id'] == BOARD) and (kind != 'bambu' or found['id'] == SERIAL), found)
+    check('is recognised from its address alone', found['printer'] == kind and (kind != 'sdcp' or found['id'] == BOARD) and (kind != 'bambu' or found['id'] == SERIAL) and (kind != 'creality' or found['name'] == 'K1C-SIM1'), found)
 
 
 def main():
@@ -247,6 +251,31 @@ def main():
         check('an address with tricks in it is refused', 'not a valid' in e, e)
         e = run({'printer': 'teapot', 'host': '127.0.0.1'}, 'status', ok=False)
         check('an unknown kind of printer is refused', 'does not know' in e, e)
+
+        print('\nCreality: what these printers do in their own way')
+        k, sample = cfg('creality'), lambda n: os.path.join(TMP, 'samples', n)
+        st = run(k, 'status')
+        check('says which printer it is', st['name'] == 'K1C-SIM1' and st['model'] == 'K1C', st)
+        e = run(k, 'send', sample('small.gcode.3mf'), 'print', '', ok=False)
+        check('says that it prints G-code', 'G-code' in e and 'small.gcode.3mf' not in control('/state')['creality']['files'], e)
+        open(sample('my part.gcode'), 'wb').write(open(sample('small.gcode'), 'rb').read())
+        done = run(k, 'send', sample('my part.gcode'), 'print', '')
+        st = wait_state(k, 'printing')
+        check('sends a file whose name has a space in it, and prints it', st['state'] == 'printing' and st['file'] == 'my_part.gcode' and done['path'].endswith('/gcodes/my_part.gcode'), (done, st))
+        run(k, 'pause')
+        wait_state(k, 'paused')
+        run(k, 'resume')
+        # (asked to stop while it is still on its way back to printing, such a printer has been seen to hang)
+        run(k, 'cancel')
+        st = wait_state(k, 'cancelled')
+        log = control('/log')['creality']
+        check('waits for the printer to be printing again before it tells it to stop', st['state'] == 'cancelled' and 'stuck' not in log and log[-3:] == ['pause', 'resume', 'cancel'], (st, log[-4:]))
+        control('/set', {'kind': 'creality', 'state': 'error'})
+        st = run(k, 'status')
+        check('says when the printer reports a problem', st['state'] == 'error' and '2000' in st['msg'], st)
+        control('/set', {'kind': 'creality', 'state': 'cancelled'})
+        found = run({}, 'discover', env={'FLEET_PRINTER_SCAN': '127.0.0.1:%d' % PORTS['creality'], 'FLEET_PRINTER_SSDP': '127.0.0.1:%d' % (SSDP + 1)})['found']
+        check('is found on the network, with its name and model', [(f['name'], f['model'], f['id'], f['port'], f['needsKey']) for f in found if f['printer'] == 'creality'] == [('K1C-SIM1', 'K1C', 'FCEE28000001', PORTS['creality'], False)], found)
 
         print('\nBambu Lab: the access code, watching only, plates, finding it')
         b, sample = cfg('bambu'), lambda n: os.path.join(TMP, 'samples', n)
@@ -327,6 +356,33 @@ def main():
         check('says why its camera cannot be shown', 'video' in e and 'USB camera' in e, e)
         run(x, 'cancel')
         check('stops', wait_state(x, 'cancelled')['state'] == 'cancelled')
+    finally:
+        sim.stop()
+
+    # a Creality printer with the maker's newer system: another list of files, another folder, more states
+    sim = Sim('--creality-os')
+    try:
+        print('\nCreality, a printer with the maker\'s newer system')
+        k, sample = cfg('creality'), lambda n: os.path.join(TMP, 'samples', n)
+        st = run(k, 'status')
+        check('says how it is and which model', st['state'] == 'idle' and st['model'] == 'Hi' and st['name'] == 'Hi-SIM2', st)
+        root = run(k, 'files', {'path': ''})
+        check('lists its files', names(root) == ['vase.gcode', 'cube.gcode', 'parts/bracket.gcode'] and root['items'][0]['p'] == '/mnt/UDISK/printer_data/gcodes/vase.gcode', root)
+        done = run(k, 'send', sample('small.gcode'), 'print', '')
+        st = wait_state(k, 'printing')
+        check('sends a file and prints it', done['path'] == '/mnt/UDISK/printer_data/gcodes/small.gcode' and st['state'] == 'printing' and st['file'] == 'small.gcode', (done, st))
+        control('/set', {'kind': 'creality', 'progress': 0.5})
+        v = run(k, 'picture', os.path.join(TMP, 'hi.jpg'), {'file': run(k, 'status')['path'], 'progress': 0.5})
+        check('draws the print', v.get('state') == 'ready' and v.get('layers') == 15, v)
+        run(k, 'pause')
+        check('pauses', wait_state(k, 'paused')['state'] == 'paused')
+        run(k, 'resume')
+        run(k, 'cancel')
+        st = wait_state(k, 'cancelled')
+        log = control('/log')['creality']
+        check('goes on and stops, one after the other', st['state'] == 'cancelled' and 'stuck' not in log and log[-3:] == ['pause', 'resume', 'cancel'], (st, log))
+        run(k, 'delete', {'path': done['path']})
+        check('deletes a file', 'small.gcode' not in names(run(k, 'files', {'path': ''})))
     finally:
         sim.stop()
 

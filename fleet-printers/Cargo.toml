@@ -1,9 +1,9 @@
 [package]
 name = "fleet-printers"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
 license = "MIT"
-description = "3D printers for Fleet: Klipper (Moonraker), OctoPrint, PrusaLink, Elegoo (SDCP) and Bambu Lab, a G-code model view and cameras. Used by the app, Fleet Web and Fleet Agent"
+description = "3D printers for Fleet: Klipper (Moonraker), OctoPrint, PrusaLink, Elegoo (SDCP), Bambu Lab and Creality, a G-code model view and cameras. Used by the app, Fleet Web and Fleet Agent"
 
 [dependencies]
 serde_json = "1"

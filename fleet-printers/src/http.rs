@@ -208,6 +208,12 @@ impl Http {
         }
     }
 
+    /// Sends a body of known length from a reader, for a printer whose answer is not read: it only
+    /// says that it has the file, and may keep the connection open after that.
+    pub fn send_quiet(&self, method: &str, path: &str, ctype: &str, len: u64, body: impl Read) -> Result<(), Fail> {
+        Self::done(self.request(method, path).set("Content-Type", ctype).set("Content-Length", &len.to_string()).send(body)).map(|_| ())
+    }
+
     /// Sends a body of known length from a reader. The answer as JSON if it is JSON.
     pub fn send(&self, method: &str, path: &str, ctype: &str, len: u64, body: impl Read, extra: &[(&str, &str)]) -> Result<Value, Fail> {
         let mut r = self.request(method, path).set("Content-Type", ctype).set("Content-Length", &len.to_string());

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pretend 3D printers, for testing Fleet's printer support without a printer.
 
-Five kinds, each on its own port, each "printing" a file over a set time:
+Six kinds, each on its own port, each "printing" a file over a set time:
 
   --moonraker PORT   a Klipper printer (Moonraker)
   --octoprint PORT   OctoPrint
@@ -9,6 +9,8 @@ Five kinds, each on its own port, each "printing" a file over a set time:
   --sdcp PORT        an Elegoo printer (SDCP: WebSocket, UDP discovery on 127.0.0.1:3000, uploads in pieces)
   --bambu PORT       a Bambu Lab printer in its local-network mode (MQTT on PORT, storage on PORT+1, camera on
                      PORT+2, all behind TLS; needs the openssl program to make its certificate)
+  --creality PORT    a Creality printer with the maker's own software (WebSocket on PORT, files on PORT+1,
+                     camera on PORT+2)
 
   --control PORT     for tests: GET /log (what the printers were told), POST /set (change a printer)
   --duration SECS    how long a print takes (default 60)
@@ -99,6 +101,7 @@ class Printer:
         self.path, self.state, self.acc, self.t0, self.job_id = '', 'standby', 0.0, 0.0, 0
         self.log, self.klippy, self.connected, self.allow, self.deny, self.camera = [], 'ready', True, False, False, True
         self.tokens, self.partial, self.watch = {}, {}, False
+        self.tr, self.stuck = None, False  # on the way from one state to another (until when, shown as what); hung
 
     def note(self, *words):
         with self.lock:
@@ -741,6 +744,181 @@ def udp_discovery(P, cls, host='127.0.0.1'):
             s.sendto(json.dumps({'Id': 'sim', 'Data': {'Name': 'Sim ' + cls.model, 'MachineName': cls.model, 'BrandName': 'ELEGOO', 'MainboardIP': host, 'MainboardID': cls.board, 'ProtocolVersion': 'V3.0.0', 'FirmwareVersion': 'V1.1.29'}}).encode(), who)
 
 
+# ---------------------------------------------------------------- Creality
+
+class Creality(H):
+    """A Creality printer with the maker's own software. Three ports side by side (a real one has 9999, 80
+    and 8080): the WebSocket that says how the printer is and takes requests, the web server that takes
+    and hands out files, the camera. `newer`: the maker's newer system, as on the Hi and the K2 family."""
+    base, newer, clients, model, name, mac = 0, False, None, 'K1C', 'K1C-SIM1', 'FCEE28000001'
+    ws_send, ws_read = Sdcp.ws_send, Sdcp.ws_read
+
+    def root(self):
+        return '/mnt/UDISK/printer_data/gcodes' if self.newer else '/usr/data/printer_data/gcodes'
+
+    def rel(self, path):
+        r = self.root() + '/'
+        return path[len(r):] if path.startswith(r) else None
+
+    def between(self):
+        P = self.P
+        return bool(P.tr and time.time() < P.tr[0])
+
+    def status(self):
+        P = self.P
+        pr = P.progress()
+        n, nt, b, bt = P.temps()
+        # on the way from one state to another the newer system says which way; the older one says 0
+        st = 0 if P.stuck else (P.tr[1] if self.newer else 0) if self.between() else {'printing': 1, 'paused': 5, 'complete': 2, 'cancelled': 4, 'error': 3}.get(P.state, 4)
+        total = layers_in(P.files.get(P.path, b'')) if P.path else 0
+        out = {'state': st, 'deviceState': 1 if P.busy() or P.stuck or self.between() else 0, 'printFileName': (self.root() + '/' + P.path) if P.path else '',
+               'printProgress': int(pr * 100), 'dProgress': int(pr * 100), 'layer': int(pr * total), 'TotalLayer': total,
+               'printJobTime': int(P.elapsed()) if P.path else 0, 'printLeftTime': int(max(0, P.duration - P.elapsed())) if P.busy() else 0, 'printStartTime': int(time.time() - P.elapsed()) if P.busy() else 0,
+               'nozzleTemp': '%.6f' % n, 'targetNozzleTemp': nt, 'bedTemp0': '%.6f' % b, 'targetBedTemp0': bt, 'maxNozzleTemp': 320, 'maxBedTemp': 120, 'boxTemp': 0,
+               'err': {'errcode': 2000 if P.state == 'error' else 0, 'key': 3 if P.state == 'error' else 0}, 'connect': 1, 'tfCard': 1, 'video': 1, 'lightSw': 1, 'withSelfTest': 0,
+               'curPosition': 'X:0.00 Y:0.00 Z:0.00', 'hostname': self.name, 'model': self.model,
+               'modelVersion': 'printer hw ver:;printer sw ver:;DWIN hw ver:%s;DWIN sw ver:V1.3.3.5;' % self.model}
+        if self.newer:
+            out['connectionCount'] = len(self.clients)
+        return out
+
+    def listing(self):
+        P, root = self.P, self.root()
+        last = lambda n: n.rsplit('/', 1)[-1]
+        if self.newer:
+            return {'retGcodeFileInfo2': [{'custom_types': 1, 'type': 8, 'name': last(n), 'path': root + '/' + n, 'file_size': len(d), 'create_time': P.times.get(n, 0), 'timeCost': 600,
+                                           'material': 'PLA', 'thumbnail': '/mnt/UDISK/creality/local_gcode/humbnail/%s.png' % last(n)[:-6]} for n, d in P.files.items()]}
+        # the older way: one text, the fields separated by ":" and the files by ";"
+        one = lambda n, d: '%s:%s:%d:0.200000:%d:3783:/tmp/creality/local_gcode/humbnail/%s.png;' % ('/'.join([root] + n.split('/')[:-1]), last(n), len(d), P.times.get(n, 0), last(n)[:-6])
+        return {'retGcodeFileInfo': {'totalNum': len(P.files), 'fileInfo': ''.join(one(n, d) for n, d in P.files.items())}}
+
+    def everyone(self, o):
+        for send in list(self.clients):
+            try:
+                send(o)
+            except OSError:
+                pass
+
+    def asked(self, p):
+        """What the printer does about a request. It does not answer one: what it did shows in how it is."""
+        P, op = self.P, p.get('opGcodeFile', '')
+        if op.startswith('printprt:'):
+            rel = self.rel(op[9:])
+            if rel is not None and not P.start(rel):
+                P.tr = (time.time() + 0.6, 9) if self.newer else None
+                # the older ones hang up once they have taken a job
+                return '' if self.newer else 'close'
+        elif op.startswith('deleteprt:'):
+            rel = self.rel(op[10:])
+            if rel is not None:
+                P.remove(rel)
+            self.everyone(self.listing())
+        elif 'pause' in p or 'stop' in p:
+            what = 'cancel' if 'stop' in p else 'pause' if p['pause'] else 'resume'
+            if self.between() or P.stuck:
+                # asked to stop while on its way from one state to another, a real one has been seen to hang,
+                # its buttons dead, until it was switched off and on
+                if what == 'cancel' and not P.stuck:
+                    P.stuck = True
+                    P.note('stuck')
+            elif P.job(what):
+                P.tr = (time.time() + 0.6, {'pause': 6, 'resume': 8, 'cancel': 7}[what])
+        return ''
+
+    def websocket(self):
+        key = self.headers.get('Sec-WebSocket-Key', '')
+        accept = base64.b64encode(hashlib.sha1((key + GUID).encode()).digest()).decode()
+        self.wfile.write(('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n' % accept).encode())
+        self.wfile.flush()
+        self.wlock, P = threading.Lock(), self.P
+        send = lambda o: self.ws_send(json.dumps(o))
+        told, lock, alive, silent = {}, threading.Lock(), [True], [0]
+
+        def whole():
+            with lock:
+                told.clear()
+                told.update(self.status())
+                send(dict(told))
+
+        def tick():
+            n = 0
+            try:
+                while alive[0]:
+                    time.sleep(0.3)
+                    n += 1
+                    with lock:
+                        now = self.status()
+                        part = {k: v for k, v in now.items() if told.get(k) != v}  # only what changed
+                        told.update(now)
+                        if part:
+                            send(part)
+                    if n % 10 == 0:
+                        # "is anyone there?" It wants the word "ok" back, and hangs up on one that stays silent
+                        if silent[0] >= 3:
+                            P.note('unanswered')
+                            self.ws_send(b'', 8)
+                            break
+                        silent[0] += 1
+                        send({'ModeCode': 'heart_beat', 'msg': int(time.time())})
+            except (OSError, ValueError):
+                pass
+
+        self.clients.add(send)
+        try:
+            if self.newer:
+                send({'connectionCount': len(self.clients)})
+            whole()
+            threading.Thread(target=tick, daemon=True).start()
+            while True:
+                op, data = self.ws_read()
+                if op == 8:
+                    break
+                if op == 9:
+                    self.ws_send(data, 10)
+                    continue
+                if op != 1:
+                    continue
+                if data == b'ok':
+                    silent[0] = 0
+                    continue
+                try:
+                    req = json.loads(data)
+                except ValueError:
+                    continue
+                m, p = req.get('method'), req.get('params') or {}
+                if m == 'get':
+                    if 'ReqPrinterPara' in p:
+                        whole()
+                    if 'reqGcodeFile' in p:
+                        send(self.listing())
+                elif m == 'set' and self.asked(p) == 'close':
+                    self.ws_send(b'', 8)
+                    break
+        finally:
+            alive[0] = False
+            self.clients.discard(send)
+
+    def route(self, m):
+        P, p, port = self.P, self.p, self.server.server_address[1]
+        if port == self.base:
+            if 'websocket' in self.headers.get('Upgrade', '').lower():
+                self.close_connection = True
+                return self.websocket()
+            return self.out(404)
+        if port == self.base + 2:
+            return self.webcam() if p == '/' else self.out(404)
+        if p == '/info':
+            return self.out(200, {'mac': self.mac, 'model': self.model})
+        if p.startswith('/upload/') and m == 'POST':
+            P.put(p[8:], self.parts()['file'][1])
+            self.out(200, {'code': 200})
+            return self.everyone(self.listing())  # (every client gets the new list unasked)
+        if p.startswith('/downloads/gcode/') and m == 'GET':
+            d = P.files.get(p[17:])
+            return self.out(200, d, 'application/octet-stream') if d is not None else self.out(404)
+        return self.out(404)
+
+
 # ---------------------------------------------------------------- Bambu Lab
 
 def threemf(gcode, plate=1):
@@ -1165,7 +1343,7 @@ def serve(cls, port, P=None, host='127.0.0.1', **attrs):
 
 def main():
     ap = argparse.ArgumentParser(description='Pretend 3D printers for testing Fleet.')
-    for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp', 'bambu', 'control'):
+    for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp', 'bambu', 'creality', 'control'):
         ap.add_argument('--' + k, type=int, default=0, metavar='PORT')
     ap.add_argument('--duration', type=float, default=60)
     ap.add_argument('--key', default='sim-key', help='the key or password OctoPrint and PrusaLink ask for')
@@ -1178,8 +1356,9 @@ def main():
     ap.add_argument('--bambu-newer', action='store_true', help='Bambu Lab: with --bambu-x1, be one of the models after it (P2S): the same, but told differently where a file is')
     ap.add_argument('--bambu-serial', default='01P00A0SIM00001', help='Bambu Lab: the serial number')
     ap.add_argument('--bambu-ssdp', type=int, default=0, metavar='PORT', help='Bambu Lab: announce the printer to this UDP port on 127.0.0.1 (real ones broadcast to 2021)')
+    ap.add_argument('--creality-os', action='store_true', help='Creality: run the maker\'s newer system (the Hi, the K2 family): another list of files, another folder, more states')
     ap.add_argument('--samples', default='', metavar='DIR')
-    ap.add_argument('--spread', action='store_true', help='one address each, as on a real network: Klipper 127.0.0.1, OctoPrint 127.0.0.2, Prusa 127.0.0.3, Elegoo 127.0.0.4, Bambu Lab 127.0.0.6')
+    ap.add_argument('--spread', action='store_true', help='one address each, as on a real network: Klipper 127.0.0.1, OctoPrint 127.0.0.2, Prusa 127.0.0.3, Elegoo 127.0.0.4, Bambu Lab 127.0.0.6, Creality 127.0.0.7')
     ap.add_argument('--host', default='127.0.0.1', help='the address to listen on (without --spread)')
     ap.add_argument('--name', default='klipper-sim', help='what the Klipper printer calls itself')
     a = ap.parse_args()
@@ -1217,6 +1396,13 @@ def main():
             Bambu(P, at(6), a.bambu, a.bambu_serial, x1=a.bambu_x1, ssdp=a.bambu_ssdp, name='Sim P2S' if a.bambu_newer else 'Sim X1' if a.bambu_x1 else 'Sim P1S', newer=a.bambu_newer)
         except (OSError, subprocess.SubprocessError) as e:
             print('no Bambu Lab printer (its certificate could not be made: %s)' % e, file=sys.stderr)
+    if a.creality:
+        Control.printers['creality'] = P = Printer('creality', a.duration, a.key)
+        how = dict(base=a.creality, newer=a.creality_os, clients=set())
+        if a.creality_os:
+            how.update(model='F018', name='Hi-SIM2', mac='FCEE28000002')
+        for i in range(3):
+            serve(Creality, a.creality + i, P, host=at(7), **how)
     if a.control:
         serve(Control, a.control)
     print('ready', flush=True)

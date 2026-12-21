@@ -1,5 +1,5 @@
 //! Printers behind OctoPrint. Paths start with where the file is: `local/...` (OctoPrint's own
-//! storage) or `sdcard/...` (the card in the printer).
+//! storage) or the card in the printer, which OctoPrint 1 calls `sdcard/...` and OctoPrint 2 `printer/...`.
 use crate::{
     cached, cam,
     http::{enc, multipart, Counting, Fail, Http},
@@ -39,7 +39,7 @@ fn split(path: &str) -> Result<(&str, &str), String> {
         None if p.is_empty() => ("local", ""),
         None => (p, ""),
     };
-    if origin != "local" && origin != "sdcard" {
+    if !matches!(origin, "local" | "sdcard" | "printer") {
         return Err("That folder is not on this printer".into());
     }
     Ok((origin, sub))
@@ -90,6 +90,11 @@ impl Octo {
             }
             _ => f.say(&self.host),
         }
+    }
+
+    /// What this OctoPrint calls the card in the printer.
+    fn card(&self) -> String {
+        cached(&format!("{}|card", self.tag), 3600, || Ok(json!(if self.h.json("GET", "/api/files/printer", None).is_ok() { "printer" } else { "sdcard" }))).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "sdcard".into())
     }
 
     fn post(&self, path: &str, body: Value) -> Result<(), String> {
@@ -171,7 +176,7 @@ impl Driver for Octo {
             // the card in the printer, if OctoPrint can see one
             let sd = self.h.json("GET", "/api/printer?exclude=temperature,state", None).ok().map_or(false, |p| p["sd"]["ready"].as_bool() == Some(true));
             if sd {
-                dirs.push(json!({"n": "SD card in the printer", "d": true, "s": 0, "t": 0, "p": "sdcard", "fixed": true}));
+                dirs.push(json!({"n": "SD card in the printer", "d": true, "s": 0, "t": 0, "p": self.card(), "fixed": true}));
             }
         }
         dirs.extend(files);
@@ -181,7 +186,7 @@ impl Driver for Octo {
             (_, true) => json!(""),
             _ => parent_of(&here),
         };
-        Ok(json!({"path": here, "parent": parent, "items": dirs, "free": v["free"], "total": v["total"], "readOnly": origin == "sdcard"}))
+        Ok(json!({"path": here, "parent": parent, "items": dirs, "free": v["free"], "total": v["total"], "readOnly": origin != "local"}))
     }
 
     fn start(&self, path: &str) -> Result<(), String> {
@@ -274,7 +279,10 @@ pub fn auth(c: &Cfg, method: &str, p: &Value) -> R {
                 Err(f) if f.status == 0 => return Err(f.say(&c.host)),
                 Err(_) => return Ok(json!({"manual": true})),
             }
-            let v = o.h.json("POST", "/plugin/appkeys/request", Some(&json!({"app": "Fleet"}))).map_err(|f| f.say(&c.host))?;
+            let v = o.h.json("POST", "/plugin/appkeys/request", Some(&json!({"app": "Fleet"}))).map_err(|f| match f.status {
+                429 => "OctoPrint has been asked for a key too often just now. Wait a few minutes and try again, or paste a key from OctoPrint's settings (Application Keys).".to_string(),
+                _ => f.say(&c.host),
+            })?;
             match v["app_token"].as_str() {
                 Some(t) if !t.is_empty() => Ok(json!({"token": t})),
                 _ => Ok(json!({"manual": true})),
@@ -323,6 +331,7 @@ mod tests {
         assert_eq!(split("").unwrap(), ("local", ""));
         assert_eq!(split("local/a/b.gcode").unwrap(), ("local", "a/b.gcode"));
         assert_eq!(split("sdcard").unwrap(), ("sdcard", ""));
+        assert_eq!(split("printer/a.gco").unwrap(), ("printer", "a.gco"));
         assert!(split("etc/passwd").is_err());
     }
 }

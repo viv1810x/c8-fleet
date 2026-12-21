@@ -80,7 +80,8 @@ fn identify(host: &str, port: u16) -> Option<Value> {
             let name = h.json("GET", "/printer/info", None).ok().map(res).and_then(|i| i["hostname"].as_str().map(String::from)).unwrap_or_default();
             return Some(entry("moonraker", host, port, if name.is_empty() { "Klipper printer" } else { &name }, "Klipper", "", false));
         }
-        Err(f) if f.status == 401 && port == 7125 => return Some(entry("moonraker", host, port, "Klipper printer", "Klipper", "", true)),
+        // locked: Moonraker says so in its own way, which tells it from other things that want a sign-in
+        Err(f) if f.status == 401 && (port == 7125 || (f.text.contains("\"error\"") && f.text.contains("Unauthorized"))) => return Some(entry("moonraker", host, port, "Klipper printer", "Klipper", "", true)),
         _ => {}
     }
     if port == 7125 {
@@ -203,6 +204,10 @@ pub fn probe(input: &str) -> R {
         f["host"] = json!(host);
     }
     found.extend(seen.into_inner().unwrap());
+    // a port that was typed in is meant: what answers there comes first
+    if let Some(e) = hint.and_then(|p| found.iter().find(|e| e["port"].as_u64() == Some(p as u64))) {
+        return Ok(e.clone());
+    }
     tidy(found).into_iter().next().ok_or_else(|| format!("No printer answered at {host}. Fleet knows Klipper (Moonraker), OctoPrint, PrusaLink and Elegoo printers; check the address and that the printer is on."))
 }
 

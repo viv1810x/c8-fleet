@@ -349,11 +349,8 @@ pub fn snap(c: &Cfg) -> R {
                         break;
                     }
                 }
-                // several places were tried and none has a camera: say that, not the last place's fault
-                if urls.len() > 1 && got.is_err() {
-                    got = Err("No camera was found on this printer. Add a camera address or a USB camera in the printer's settings in Fleet.".into());
-                }
-                got?
+                // these are the places a camera usually is; none answering means there is none
+                got.map_err(|_| "No camera answered on this printer. If it has one, add its address in the printer's settings in Fleet; a USB camera on a computer nearby works too.".to_string())?
             }
         }
     };

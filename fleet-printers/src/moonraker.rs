@@ -63,7 +63,8 @@ impl Moon {
 
     /// Moonraker says what is wrong in `{"error": {"message": ...}}`; that is better than a number.
     fn say(&self, f: Fail) -> String {
-        if f.status >= 400 && f.status != 401 && f.status != 403 {
+        // (403 is not about keys here: Moonraker answers it when a file is in use)
+        if f.status >= 400 && f.status != 401 {
             if let Some(m) = serde_json::from_str::<Value>(&f.text).ok().and_then(|v| v["error"]["message"].as_str().map(String::from)) {
                 let m: String = m.lines().next().unwrap_or("").chars().take(200).collect();
                 if !m.trim().is_empty() {
@@ -71,10 +72,11 @@ impl Moon {
                 }
             }
         }
-        if f.status == 401 || f.status == 403 {
-            return KEY_MSG.into();
+        match f.status {
+            401 => KEY_MSG.into(),
+            403 => "The printer does not allow that right now.".into(),
+            _ => f.say(&self.host),
         }
-        f.say(&self.host)
     }
 
     fn post(&self, path: &str) -> Result<(), String> {
@@ -126,7 +128,7 @@ impl Driver for Moon {
         let v = match self.get(&q) {
             Ok(v) => v,
             Err(f) if f.status == 0 => return Ok(offline(&f.say(&self.host))),
-            Err(f) if f.status == 401 || f.status == 403 => return Ok(locked(KEY_MSG)),
+            Err(f) if f.status == 401 => return Ok(locked(KEY_MSG)),
             Err(f) => {
                 // Moonraker is there, Klipper is not answering it
                 return match self.get("/server/info") {

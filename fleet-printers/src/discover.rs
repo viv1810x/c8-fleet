@@ -1,8 +1,9 @@
 //! Finding printers on the home network, and working out what kind of printer sits at an address.
 //!
-//! Elegoo printers answer a broadcast. The others are found by looking for their well-known ports
-//! on every address of the local network (the same 254 addresses a slicer would search), then asking
-//! each one that answers what it is. Only private home-network ranges are searched.
+//! Elegoo printers answer a broadcast, and Bambu Lab printers announce themselves every few seconds.
+//! The others (and those two as well) are found by looking for their well-known ports on every address
+//! of the local network (the same 254 addresses a slicer would search), then asking each one that
+//! answers what it is. Only private home-network ranges are searched.
 use crate::{http::Http, R};
 use serde_json::{json, Value};
 use std::{
@@ -14,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PORTS: [u16; 3] = [7125, 80, 5000];
+const PORTS: [u16; 4] = [7125, 80, 5000, 8883];
 
 /// This machine's address on the local network (no packet is sent to find it).
 fn local_v4() -> Option<Ipv4Addr> {
@@ -32,7 +33,7 @@ fn home(a: Ipv4Addr) -> bool {
     o[0] == 10 || (o[0] == 172 && (16..32).contains(&o[1])) || (o[0] == 192 && o[1] == 168)
 }
 
-fn entry(kind: &str, host: &str, port: u16, name: &str, model: &str, id: &str, needs_key: bool) -> Value {
+pub(crate) fn entry(kind: &str, host: &str, port: u16, name: &str, model: &str, id: &str, needs_key: bool) -> Value {
     json!({"printer": kind, "host": host, "port": port, "name": name, "model": model, "id": id, "needsKey": needs_key})
 }
 
@@ -72,6 +73,9 @@ pub(crate) fn sdcp_ask(targets: &[SocketAddr], broadcast: bool, wait: Duration) 
 
 /// What answers on this port of this host, if it is a printer Fleet knows.
 fn identify(host: &str, port: u16) -> Option<Value> {
+    if port == 8883 {
+        return crate::bambu::probe(host, port);
+    }
     let h = Http::new(format!("http://{host}:{port}"), 3);
     let res = |v: Value| if v["result"].is_object() { v["result"].clone() } else { v };
     // Klipper's Moonraker, on its own port or behind the printer's web page
@@ -111,6 +115,8 @@ fn identify(host: &str, port: u16) -> Option<Value> {
             }
             None
         }
+        // nothing there speaks HTTP: a Bambu Lab printer whose port is not the usual one?
+        Err(f) if f.status == 0 => crate::bambu::probe(host, port),
         _ => None,
     }
 }
@@ -121,8 +127,10 @@ fn tidy(mut all: Vec<Value>) -> Vec<Value> {
         ("moonraker", 7125) => 0,
         ("moonraker", _) => 1,
         ("sdcp", _) => 2,
-        ("octoprint", _) => 3,
-        _ => 4,
+        // (its own place in the order, so that the same printer found twice ends up side by side)
+        ("bambu", _) => 3,
+        ("octoprint", _) => 4,
+        _ => 5,
     };
     all.sort_by_key(|e| (e["host"].as_str().unwrap_or("").to_string(), rank(e)));
     all.dedup_by(|b, a| a["host"] == b["host"] && (a["printer"] == b["printer"] || a["printer"] == "moonraker"));
@@ -150,6 +158,13 @@ pub fn run() -> R {
     };
     let (next, open) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
     let mut found = Vec::new();
+    // Bambu Lab printers say their name only in their announcements: those are listened for all the while,
+    // and a little longer when the search below finds one that has not announced itself yet
+    let unnamed: Mutex<Option<Vec<String>>> = Mutex::new(None);
+    let named = |heard: &[Value]| matches!(&*unnamed.lock().unwrap(), Some(hosts) if hosts.iter().all(|h| heard.iter().any(|e| e["host"] == h.as_str())));
+    let mut announced = Vec::new();
+    std::thread::scope(|outer| {
+    let ear = outer.spawn(|| crate::bambu::listen(Duration::from_millis(5600), &named));
     std::thread::scope(|s| {
         let udp = s.spawn(|| sdcp_ask(&hosts.iter().map(|&h| SocketAddr::new(IpAddr::V4(h), 3000)).collect::<Vec<_>>(), only.is_empty(), Duration::from_millis(if only.is_empty() { 2200 } else { 900 })));
         for _ in 0..96 {
@@ -176,8 +191,14 @@ pub fn run() -> R {
             });
         }
     });
-    found.extend(seen.into_inner().unwrap());
-    Ok(json!({"found": tidy(found)}))
+    let seen = seen.into_inner().unwrap();
+    *unnamed.lock().unwrap() = Some(seen.iter().filter(|e| e["printer"] == "bambu").filter_map(|e| e["host"].as_str().map(String::from)).collect());
+    announced = ear.join().unwrap_or_default();
+    found.extend(seen);
+    });
+    // (first, so that the entry with the printer's name is the one kept)
+    announced.extend(found);
+    Ok(json!({"found": tidy(announced)}))
 }
 
 /// What kind of printer is at this address (typed in by hand; a whole web address is fine too).
@@ -218,7 +239,7 @@ pub fn probe(input: &str) -> R {
     if let Some(e) = hint.and_then(|p| found.iter().find(|e| e["port"].as_u64() == Some(p as u64))) {
         return Ok(e.clone());
     }
-    tidy(found).into_iter().next().ok_or_else(|| format!("No printer answered at {host}. Fleet knows Klipper (Moonraker), OctoPrint, PrusaLink and Elegoo printers; check the address and that the printer is on."))
+    tidy(found).into_iter().next().ok_or_else(|| format!("No printer answered at {host}. Fleet knows Klipper (Moonraker), OctoPrint, PrusaLink, Elegoo and Bambu Lab printers; check the address and that the printer is on."))
 }
 
 #[cfg(test)]
@@ -241,5 +262,8 @@ mod tests {
         assert_eq!((t[0]["name"].as_str(), t[1]["printer"].as_str(), t[1]["port"].as_u64()), (Some("a"), Some("moonraker"), Some(7125)));
         let two = tidy(vec![entry("octoprint", "10.0.0.5", 5000, "c", "OctoPrint", "", true), entry("prusalink", "10.0.0.6", 80, "d", "Prusa", "", true)]);
         assert_eq!(two.len(), 2);
+        // a Bambu Lab printer that announced itself and was also found by its port: the entry with its name stays
+        let both = tidy(vec![entry("bambu", "10.0.0.9", 8883, "Workshop", "P1S", "01P", true), entry("sdcp", "10.0.0.9", 3030, "e", "Centauri Carbon", "abc", false), entry("bambu", "10.0.0.9", 8883, "", "Bambu Lab", "01P", true)]);
+        assert_eq!(both.iter().filter(|e| e["printer"] == "bambu").map(|e| e["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Workshop"]);
     }
 }

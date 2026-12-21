@@ -2,7 +2,7 @@
 # End-to-end check of the printer screens (run it through test-printer-ui.sh, which starts everything):
 #   the real Fleet page in headless Chrome -> Fleet Web -> the pretend printers of printer-sim.py,
 #   and for "through a computer at home" -> Fleet Web -> a Fleet Agent -> the pretend printers.
-# It finds and adds the four kinds of printer the way a person would (tapping what the page shows),
+# It finds and adds the five kinds of printer the way a person would (tapping what the page shows),
 # sends a file and prints it, watches the progress, the model picture and the camera, pauses, cancels,
 # deletes, and checks what the pretend printers were actually told.
 # Usage: test-printer-ui.py <Fleet Web address> <control address of the pretend printers> <the same, of the far printer> <folder with sample files> <empty folder for the browser> [folder for screenshots]
@@ -154,9 +154,10 @@ shot('01-empty')
 
 # ---- 2. finding printers ----
 click('#ecta')
-wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 4"), 'the printers that were found: ' + text_of('#panel'), 30)
+wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 5"), 'the printers that were found: ' + text_of('#panel'), 30)
 found = ev("[...document.querySelectorAll('#panel .prow2')].map((b) => b.textContent)")
-check('finds all four kinds of printer on the network', len(found) == 4 and all(any(k in f for f in found) for k in ('Klipper', 'OctoPrint', 'Prusa', 'Elegoo')), ' | '.join(found))
+check('finds all five kinds of printer on the network', len(found) == 5 and all(any(k in f for f in found) for k in ('Klipper', 'OctoPrint', 'Prusa', 'Elegoo', 'Bambu Lab')), ' | '.join(found))
+check('a Bambu Lab printer is listed by the name it announces', any(f.startswith('Sim P1S') and 'Bambu Lab P1S' in f for f in found), ' | '.join(found))
 mark = ev("(() => { const a = document.querySelector('#panel .pmarks a'); return a ? a.textContent + '|' + a.href + '|' + document.querySelector('#panel .pmarks').textContent : ''; })()")
 check('other makers\' names come with the note that Fleet is independent, and the trademark line links to its owner', mark.startswith('OctoPrint is a registered trademark|https://octoprint.org') and 'not made, supported or endorsed' in mark, mark[:120])
 shot('02-found')
@@ -203,9 +204,24 @@ wait_for(lambda: printer('sdcp') and ev("!$('machine').hidden && cur.printer ===
 check('an Elegoo printer is added with one tap, with its own number', printer('sdcp')['pid'] == '0001c0ffee000001', str(printer('sdcp')))
 
 ev("$('m-back').click()")
-wait_for(lambda: ev("document.querySelectorAll('#cards .card').length === 4"), 'four cards')
-check('the list shows the four printers and counts them', text_of('#tabs button.on .n') == '4' and 'OctoPrint is a registered trademark' in text_of('#cards .pmarks'))
-wait_for(lambda: all(printer(k)['via'] for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp')), 'the way through the computer at home to be found', 30)
+click('#add')
+click('#panel .prow2', 'Bambu Lab', timeout=30)
+wait_for(lambda: 'Access code' in text_of('#panel h3'), 'the access code question: ' + text_of('#panel') + toast())
+check('Bambu Lab: asks for the access code and says where it is', 'on the printer’s screen' in text_of('#panel .sub') and 'LAN Only Mode' in text_of('#panel .sub'), text_of('#panel .sub'))
+shot('03b-access-code')
+ev("(() => { const i = document.querySelector('#panel input'); i.value = 'wrong'; document.querySelector('#panel button.go').click(); return 1; })()")
+wait_for(lambda: 'did not accept the access code' in toast(), 'a wrong access code to be turned down: ' + toast())
+check('Bambu Lab: a wrong access code is turned down and asked for again', not printer('bambu') and 'Access code' in text_of('#panel h3'))
+ev("(() => { const i = document.querySelector('#panel input'); i.value = ' sim-key '; document.querySelector('#panel button.go').click(); return 1; })()")
+wait_for(lambda: printer('bambu') and ev("!$('machine').hidden && cur.printer === 'bambu'"), 'the Bambu Lab printer to be added: ' + toast())
+check('Bambu Lab: is added with the right access code, under its name and serial number', printer('bambu')['key'] is True and printer('bambu')['pid'] == '01P00A0SIM00001' and printer('bambu')['name'] == 'Sim P1S', str(printer('bambu')))
+wait_for(lambda: state() == 'Ready', 'its state: ' + state())
+check('Bambu Lab: and shows that it is ready', 'Bambu Lab' in text_of('#m-body .mhead .s'), text_of('#m-body .mhead .s'))
+
+ev("$('m-back').click()")
+wait_for(lambda: ev("document.querySelectorAll('#cards .card').length === 5"), 'five cards')
+check('the list shows the five printers and counts them', text_of('#tabs button.on .n') == '5' and 'OctoPrint is a registered trademark' in text_of('#cards .pmarks'))
+wait_for(lambda: all(printer(k)['via'] for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp', 'bambu')), 'the way through the computer at home to be found', 30)
 check('a computer at home that also reaches the printers is found by itself', True)
 shot('04-list')
 
@@ -321,11 +337,11 @@ check('the list shows the print: percent, time left, file, a bar', card.startswi
 shot('09-list-printing')
 
 # ---- 9. the other kinds, the same way ----
-for kind, label in (('octoprint', 'OctoPrint'), ('prusalink', 'Prusa'), ('sdcp', 'Elegoo')):
+for kind, label in (('octoprint', 'OctoPrint'), ('prusalink', 'Prusa'), ('bambu', 'Bambu Lab'), ('sdcp', 'Elegoo')):
     open_printer(kind)
     click('#m-body .tabs2 button', 'Files')
     wait_for(lambda: ev("document.querySelectorAll('#m-body .flist .fr').length >= 3"), label + ': its files')
-    pick_file('small.gcode')
+    pick_file('small.gcode.3mf' if kind == 'bambu' else 'small.gcode')
     click('#panel button', 'Send and print now')
     wait_for(lambda: state() in ('Printing', 'Heating up'), label + ': the print to start: ' + state() + ' / ' + toast(), 40)
     control('/set', {'kind': kind, 'progress': 0.6})
@@ -346,16 +362,52 @@ for kind, label in (('octoprint', 'OctoPrint'), ('prusalink', 'Prusa'), ('sdcp',
     check(label + ': the print is cancelled', control('/state')[kind]['state'] == 'cancelled', control('/state')[kind]['state'])
 shot('10-elegoo')
 
+# ---- 9b. Bambu Lab: a stored file, and a printer that only lets other apps watch ----
+open_printer('bambu')
+click('#m-body .tabs2 button', 'Files')
+wait_for(lambda: ev("document.querySelectorAll('#m-body .flist .fr').length >= 3"), 'Bambu Lab: its files')
+pick_file('small.gcode')
+click('#panel button', 'Send and print now')
+wait_for(lambda: 'sliced 3MF' in toast(), 'Bambu Lab: the word that it prints sliced 3MF files: ' + toast())
+check('Bambu Lab: a bare G-code file is not sent to print, and the page says what to send instead', 'small.gcode' not in control('/state')['bambu']['files'], toast()[:90])
+click('#m-body .flist .fr', 'cube.gcode.3mf')
+wait_for(lambda: 'Look at the model' in text_of('#panel'), 'Bambu Lab: what can be done with a stored file: ' + text_of('#panel'))
+click('#panel button', 'Look at the model')
+wait_for(lambda: 'cube.gcode.3mf' in text_of('#m-body .pv-cap') and 'layers' in text_of('#m-body .pv-cap'), 'Bambu Lab: the model of a stored file: ' + text_of('#m-body .pv-cap') + text_of('#m-body .pv-msg'), 40)
+wait_for(model_shown, 'Bambu Lab: the picture of it', 20)
+check('Bambu Lab: the model inside a stored sliced file is drawn', '60 layers' in text_of('#m-body .pv-cap'), text_of('#m-body .pv-cap'))
+shot('10c-bambu-model')
+click('#m-body .mc h3 button', 'Back to the print')
+click('#m-body .tabs2 button', 'Files')
+click('#m-body .flist .fr', 'cube.gcode.3mf')
+click('#panel button', 'Print')
+wait_for(lambda: 'Print cube.gcode.3mf?' in text_of('#panel h3'), 'the question before printing')
+check('Bambu Lab: before a print starts, the page says which filament it will take', 'first slot' in text_of('#panel .sub'), text_of('#panel .sub'))
+click('#panel button', 'Start printing')
+wait_for(lambda: state() == 'Printing' and 'cube.gcode.3mf' in text_of('#m-body .pp-file'), 'Bambu Lab: the stored file to print: ' + state() + ' / ' + toast())
+wait_for(lambda: 'Pause' in text_of('#m-body .pp-btns'), 'Bambu Lab: the buttons')
+control('/set', {'kind': 'bambu', 'watch': True})
+wait_for(lambda: 'Developer Mode' in text_of('#m-body .pp-msg'), 'Bambu Lab: the note that the printer only lets Fleet watch: ' + text_of('#m-body .pp-msg'), 30)
+check('Bambu Lab: a printer that only lets other apps watch says so, and how to change it', state() == 'Printing' and 'LAN Only Mode' in text_of('#m-body .pp-msg'), text_of('#m-body .pp-msg'))
+check('Bambu Lab: and offers no buttons that it would refuse', text_of('#m-body .pp-btns').strip() == '', text_of('#m-body .pp-btns'))
+shot('10d-bambu-watch-only')
+control('/set', {'kind': 'bambu', 'watch': False})
+wait_for(lambda: 'Cancel print' in text_of('#m-body .pp-btns') and text_of('#m-body .pp-msg') == '', 'Bambu Lab: the buttons to come back: ' + text_of('#m-body .pp-btns'), 30)
+click('#m-body .pp-btns button', 'Cancel print')
+click('#panel button', 'Cancel the print')
+wait_for(lambda: state() == 'Stopped', 'Bambu Lab: the print to stop: ' + state())
+check('Bambu Lab: once the printer allows it again, the print is cancelled', control('/state')['bambu']['state'] == 'cancelled', control('/state')['bambu']['state'])
+
 # ---- 10. a printer this device cannot reach itself: found and used through a computer that can ----
 ev("$('m-back').click()")
 pc = ev("devices.find((x) => x.name === 'Workshop PC').id")
 click('#add')
-wait_for(lambda: ev("document.querySelectorAll('#panel .prow2.have').length === 4"), 'what is found from here', 30)
+wait_for(lambda: ev("document.querySelectorAll('#panel .prow2.have').length === 5"), 'what is found from here', 30)
 check('a printer on another network is not found from here', 'cabin-printer' not in text_of('#panel'))
 click('#panel button', 'Look from one of my computers')
 click('#panel button', 'Workshop PC')
-wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 5"), 'what the computer found', 30)
-check('but a computer on that network finds it', 'cabin-printer' in text_of('#panel') and ev("document.querySelectorAll('#panel .prow2.have').length") == 4, text_of('#panel')[:160])
+wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 6"), 'what the computer found', 30)
+check('but a computer on that network finds it', 'cabin-printer' in text_of('#panel') and ev("document.querySelectorAll('#panel .prow2.have').length") == 5, text_of('#panel')[:160])
 click('#panel .prow2', 'cabin-printer')
 wait_for(lambda: far() and ev("!$('machine').hidden && cur.host === '127.0.0.5'") and 'through Workshop PC' in text_of('#m-body .mhead .s'), 'the far printer to be added')
 wait_for(lambda: state() == 'Ready', 'its state: ' + state())
@@ -421,7 +473,7 @@ ev("$('m-edit').click()")
 click('#panel button', 'Remove this printer')
 click('#panel button', 'Remove')
 wait_for(lambda: not printer('prusalink') and ev("!$('list').hidden"), 'the printer to go')
-check('a printer can be removed', text_of('#tabs button.on .n') == '4', text_of('#tabs button.on .n'))
+check('a printer can be removed', text_of('#tabs button.on .n') == '5', text_of('#tabs button.on .n'))
 
 # ---- 12. things going wrong ----
 control('/set', {'kind': 'moonraker', 'klippy': 'shutdown'})

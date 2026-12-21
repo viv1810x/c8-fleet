@@ -97,7 +97,9 @@ pub fn get(c: &Cfg, p: &Value) -> R {
     if file.is_empty() {
         return Ok(json!({"state": "none", "why": "Nothing is being printed."}));
     }
-    if !is_gcode(&file) {
+    // (Bambu Lab printers print zipped files with the G-code inside, and name the job rather than the file)
+    let zipped = c.kind == "bambu" && (file.starts_with("job|") || file.to_ascii_lowercase().ends_with(".3mf"));
+    if !is_gcode(&file) && !zipped {
         let low = file.to_ascii_lowercase();
         let why = if low.ends_with(".bgcode") || low.ends_with(".bgc") {
             "This file is binary G-code, which Fleet cannot draw yet."

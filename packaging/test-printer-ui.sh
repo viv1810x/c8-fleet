@@ -1,7 +1,7 @@
 #!/bin/bash
 # End-to-end check of the printer screens, without a printer and without touching this desktop:
-#   the real Fleet page (headless Chrome, sized like a phone) -> Fleet Web -> four pretend printers,
-#   and "through a computer at home": -> Fleet Web -> a Fleet Agent -> a fifth pretend printer that
+#   the real Fleet page (headless Chrome, sized like a phone) -> Fleet Web -> five pretend printers,
+#   and "through a computer at home": -> Fleet Web -> a Fleet Agent -> one more pretend printer that
 #   Fleet Web itself is kept from reaching (as a phone away from home would be).
 # test-printer-ui.py finds and adds the printers by tapping what the page shows, sends a file and prints it,
 # follows the progress, the model picture and the camera, pauses, cancels, deletes, changes settings.
@@ -29,7 +29,7 @@ mkdir -p "$E/cfg" "$E/web" "$E/chrome" "$E/samples"
 cargo build --manifest-path "$ROOT/fleet-agent/Cargo.toml" --features fake-screen --target-dir "$ROOT/fleet-agent/target/fake-screen" 2>&1 | tail -1
 cargo build --release --manifest-path "$ROOT/fleet-web/Cargo.toml" 2>&1 | tail -1
 
-python3 "$ROOT/packaging/printer-sim.py" --spread --moonraker 47125 --octoprint 45000 --prusalink 48080 --sdcp 3030 --control 47999 \
+python3 "$ROOT/packaging/printer-sim.py" --spread --moonraker 47125 --octoprint 45000 --prusalink 48080 --sdcp 3030 --bambu 48883 --bambu-ssdp 42021 --control 47999 \
   --duration 600 --samples "$E/samples" >"$E/sim.log" 2>&1 &
 SIM=$!
 # one more, "somewhere else": only the computer there (the test agent) can reach it, Fleet Web cannot
@@ -39,7 +39,9 @@ for _ in $(seq 50); do grep -q ready "$E/sim.log" && grep -q ready "$E/sim2.log"
 grep -q ready "$E/sim.log" && grep -q ready "$E/sim2.log" || { echo "the pretend printers did not start:"; cat "$E/sim.log" "$E/sim2.log"; exit 1; }
 
 # where "looking for printers" looks, in place of the network this computer is on
-HERE=127.0.0.1:47125,127.0.0.2:45000,127.0.0.3:48080,127.0.0.4:3030
+HERE=127.0.0.1:47125,127.0.0.2:45000,127.0.0.3:48080,127.0.0.4:3030,127.0.0.6:48883
+# (and where the announcements of the pretend Bambu Lab printer are listened for, in place of the network)
+export FLEET_PRINTER_SSDP=127.0.0.1:42021
 
 XDG_CONFIG_HOME="$E/cfg" FLEET_AGENT_PORT=$AGENT_PORT FLEET_FAKE_LOG="$E/input.log" FLEET_PRINTER_SCAN=$HERE,127.0.0.5:47126 \
   "$ROOT/fleet-agent/target/fake-screen/debug/fleet-agent" run 2>"$E/agent.log" &

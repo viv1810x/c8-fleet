@@ -12,9 +12,10 @@ import json, os, subprocess, sys, tempfile, time, urllib.request
 TOOL = sys.argv[1]
 TMP = sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp(prefix='fleet-printers-')
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORTS = {'moonraker': 47125, 'octoprint': 45000, 'prusalink': 48080, 'sdcp': 3030}
+PORTS = {'moonraker': 47125, 'octoprint': 45000, 'prusalink': 48080, 'sdcp': 3030, 'bambu': 48883}
 CONTROL = 47999
 BOARD = '0001c0ffee000001'
+SERIAL, SSDP = '01P00A0SIM00001', 42021
 fails, count = [], 0
 
 
@@ -28,17 +29,19 @@ def check(what, ok, detail=''):
 
 def cfg(kind, **more):
     c = {'printer': kind, 'host': '127.0.0.1', 'printerPort': PORTS[kind]}
-    if kind in ('octoprint', 'prusalink'):
+    if kind in ('octoprint', 'prusalink', 'bambu'):
         c['printerKey'] = 'sim-key'
     if kind == 'sdcp':
         c['printerId'] = BOARD
+    if kind == 'bambu':
+        c['printerId'] = SERIAL
     c.update(more)
     return c
 
 
-def run(c, *args, ok=True):
+def run(c, *args, ok=True, env=None):
     """Returns the answer as JSON, or the error text when `ok` is False."""
-    env = dict(os.environ, TMPDIR=TMP)
+    env = dict(os.environ, TMPDIR=TMP, **(env or {}))
     r = subprocess.run([TOOL, json.dumps(c)] + [a if isinstance(a, str) else json.dumps(a) for a in args], capture_output=True, text=True, timeout=120, env=env)
     if r.returncode != 0:
         if ok:
@@ -56,7 +59,7 @@ def control(path, body=None):
 
 class Sim:
     def __init__(self, *extra):
-        self.p = subprocess.Popen([sys.executable, os.path.join(HERE, 'printer-sim.py'), '--control', str(CONTROL), '--samples', os.path.join(TMP, 'samples'), '--duration', '600'] + ['--%s=%d' % kv for kv in PORTS.items()] + list(extra), stdout=subprocess.PIPE, text=True)
+        self.p = subprocess.Popen([sys.executable, os.path.join(HERE, 'printer-sim.py'), '--control', str(CONTROL), '--samples', os.path.join(TMP, 'samples'), '--duration', '600', '--bambu-ssdp', str(SSDP)] + ['--%s=%d' % kv for kv in PORTS.items()] + list(extra), stdout=subprocess.PIPE, text=True)
         assert self.p.stdout.readline().strip() == 'ready', 'the pretend printers did not start'
 
     def stop(self):
@@ -80,6 +83,7 @@ def wait_state(c, want, secs=8):
 def everything(kind, resin=False):
     c = cfg(kind)
     sample = lambda n: os.path.join(TMP, 'samples', n)
+    ext = '.3mf' if kind == 'bambu' else ''  # these print zipped files with the G-code inside
     print('\n%s%s' % (kind, ' (resin)' if resin else ''))
     st = run(c, 'status')
     check('says it is idle', st['online'] and st['state'] == 'idle' and st['kind'] == kind, st)
@@ -90,16 +94,16 @@ def everything(kind, resin=False):
     if resin:
         check('lists its storage', names(root) == ['tower.ctb', 'rook.goo'], names(root))
     else:
-        check('lists its storage, folders first, newest file first', names(root) == ['parts', 'vase.gcode', 'cube.gcode'], names(root))
+        check('lists its storage, folders first, newest file first', names(root) == ['parts', 'vase.gcode' + ext, 'cube.gcode' + ext], names(root))
         check('the top folder has no way up', root['parent'] is None, root)
         sub = run(c, 'files', {'path': root['items'][0]['p']})
-        check('opens a folder', names(sub) == ['bracket.gcode'] and sub['parent'] is not None, sub)
+        check('opens a folder', names(sub) == ['bracket.gcode' + ext] and sub['parent'] is not None, sub)
         up = run(c, 'files', {'path': sub['parent']})
         check('and goes back up', names(up) == names(root), (sub['parent'], names(up)))
         check('says what can be printed', all(i.get('k') for i in root['items'] if not i['d']), root['items'])
 
     # sending a file
-    up_name = 'small.gcode'
+    up_name = 'small.gcode' + ext
     if resin:
         open(sample('ring.ctb'), 'wb').write(os.urandom(300_000))
         up_name = 'ring.ctb'
@@ -194,7 +198,7 @@ def everything(kind, resin=False):
     e = run(dict(c, printerPort=1), 'files', {'path': ''}, ok=False)
     check('and gives a reason for other requests', 'Cannot reach' in e or 'cannot' in e.lower(), e)
     found = run({}, 'probe', {'host': '127.0.0.1:%d' % PORTS[kind]})
-    check('is recognised from its address alone', found['printer'] == kind and (kind != 'sdcp' or found['id'] == BOARD), found)
+    check('is recognised from its address alone', found['printer'] == kind and (kind != 'sdcp' or found['id'] == BOARD) and (kind != 'bambu' or found['id'] == SERIAL), found)
 
 
 def main():
@@ -241,8 +245,102 @@ def main():
         check('Elegoo: a printer that is not the saved one is not mistaken for it', st != '', st)
         e = run({'printer': 'moonraker', 'host': '127.0.0.1/../x'}, 'status', ok=False)
         check('an address with tricks in it is refused', 'not a valid' in e, e)
-        e = run({'printer': 'bambu', 'host': '127.0.0.1'}, 'status', ok=False)
+        e = run({'printer': 'teapot', 'host': '127.0.0.1'}, 'status', ok=False)
         check('an unknown kind of printer is refused', 'does not know' in e, e)
+
+        print('\nBambu Lab: the access code, watching only, plates, finding it')
+        b, sample = cfg('bambu'), lambda n: os.path.join(TMP, 'samples', n)
+        st = run(cfg('bambu', printerKey=''), 'status')
+        check('asks for the access code when it has none', st.get('needsKey') is True and 'access code' in st['msg'], st)
+        st = run(cfg('bambu', printerKey='wrong'), 'status')
+        check('a wrong access code is reported as such', st.get('needsKey') is True and 'access code' in st['msg'], st)
+        e = run(cfg('bambu', printerKey='wrong'), 'files', {'path': ''}, ok=False)
+        check('by the storage too', 'access code' in e, e)
+        st = run(cfg('bambu', printerId=''), 'status')
+        check('finds out which printer it is when that was not saved', st['online'] is True and st['model'] == 'P1S', st)
+        st = run(cfg('bambu', printerId='00M00A000000000'), 'status')
+        check('a printer that is not the saved one is not mistaken for it', st['online'] is False and 'Another printer' in st['msg'], st)
+        e = run(b, 'start', {'path': '/notes.gcode'}, ok=False)
+        check('says that these printers print sliced 3MF files', '3MF' in e, e)
+        e = run(b, 'send', sample('unsliced.3mf'), 'print', '', ok=False)
+        check('says so before sending a file that is not sliced', 'no sliced plate' in e and 'unsliced.3mf' not in control('/state')['bambu']['files'], e)
+        run(b, 'send', sample('unsliced.3mf'), '', '')
+        e = run(b, 'start', {'path': '/unsliced.3mf'}, ok=False)
+        check('and for one that is on the printer already', 'no sliced plate' in e, e)
+        run(b, 'delete', {'path': '/unsliced.3mf'})
+        done = run(b, 'send', sample('second-plate.gcode.3mf'), 'print', '')
+        st = wait_state(b, 'printing')
+        check('prints the plate that is sliced in a file it sent', st['state'] == 'printing' and st['file'] == 'second-plate.gcode.3mf', (done, st))
+        run(b, 'cancel')
+        wait_state(b, 'cancelled')
+        run(b, 'start', {'path': '/second-plate.gcode.3mf'})
+        st = wait_state(b, 'printing')
+        check('finds the sliced plate of a file that was on the printer already', st['state'] == 'printing', st)
+        v = run(b, 'picture', os.path.join(TMP, 'plate2.jpg'), {'file': st['path'], 'progress': 0.5})
+        check('draws it from inside the file', v.get('state') == 'ready' and v.get('layers') == 15, v)
+        v = run(b, 'picture', os.path.join(TMP, 'stored.jpg'), {'file': '/vase.gcode.3mf', 'whole': True})
+        check('draws a stored file before it is printed', v.get('state') == 'ready' and v.get('layers', 0) > 100, v)
+        control('/set', {'kind': 'bambu', 'watch': True})
+        st = run(b, 'status')
+        check('says when the printer only lets other apps watch', st['state'] == 'printing' and st['caps']['control'] is False and 'Developer Mode' in st['note'], st)
+        e = run(b, 'pause', ok=False)
+        check('and why it cannot pause then', 'Developer Mode' in e, e)
+        control('/set', {'kind': 'bambu', 'watch': 'quiet'})
+        e = run(b, 'pause', ok=False)
+        check('understands the refusal of a printer that had not said so', 'Developer Mode' in e and run(b, 'status')['state'] == 'printing', e)
+        control('/set', {'kind': 'bambu', 'watch': False})
+        run(b, 'cancel')
+        found = run({}, 'discover', env={'FLEET_PRINTER_SCAN': '127.0.0.1:%d' % PORTS['bambu'], 'FLEET_PRINTER_SSDP': '127.0.0.1:%d' % SSDP})['found']
+        found = [(f['name'], f['model'], f['id'], f['port'], f['needsKey']) for f in found if f['printer'] == 'bambu']
+        check('is found on the network once, with the name it announces', found == [('Sim P1S', 'P1S', SERIAL, PORTS['bambu'], True)], found)
+    finally:
+        sim.stop()
+
+    # the same printer, back with another certificate
+    sim = Sim()
+    try:
+        print('\nBambu Lab: a printer that shows another certificate than before')
+        st = run(cfg('bambu'), 'status')
+        check('is not trusted', st['online'] is False and 'different certificate' in st['msg'], st)
+        e = run(cfg('bambu'), 'files', {'path': ''}, ok=False)
+        check('nor is its storage', 'different certificate' in e, e)
+        st = run(cfg('bambu'), 'status', {'adding': True})
+        check('until it is added again', st['online'] is True and st['state'] == 'idle', st)
+        check('and from then on', run(cfg('bambu'), 'status')['online'] is True and 'cube.gcode.3mf' in names(run(cfg('bambu'), 'files', {'path': ''})))
+    finally:
+        sim.stop()
+
+    # a Bambu Lab printer of the other family: whole reports, jobs named by their plate, prints kept in "cache", a video camera
+    sim = Sim('--bambu-x1', '--bambu-serial=00M00A0SIM00002')
+    try:
+        print('\nBambu Lab, a printer of the X1 family')
+        x, sample = cfg('bambu', printerId='00M00A0SIM00002'), lambda n: os.path.join(TMP, 'samples', n)
+        st = run(x, 'status')
+        check('says how it is', st['state'] == 'idle' and st['model'] == 'X1 Carbon' and [t['name'] for t in st['temps']] == ['Nozzle', 'Bed', 'Chamber'], st)
+        done = run(x, 'send', sample('small.gcode.3mf'), 'print', 'cache')
+        st = wait_state(x, 'printing')
+        check('sends a file into a folder and prints it', done['path'] == '/cache/small.gcode.3mf' and st['state'] == 'printing' and st['file'] == 'small.gcode.3mf', (done, st))
+        check('which names the job by its plate, not by its file', 'plate_1.gcode' in st['path'], st)
+        v = run(x, 'picture', os.path.join(TMP, 'x1.jpg'), {'file': st['path'], 'progress': 0.5})
+        check('finds the file of the job and draws it', v.get('state') == 'ready' and v.get('layers') == 15, v)
+        e = run(x, 'camera', os.path.join(TMP, 'x1-cam.jpg'), ok=False)
+        check('says why its camera cannot be shown', 'video' in e and 'USB camera' in e, e)
+        run(x, 'cancel')
+        check('stops', wait_state(x, 'cancelled')['state'] == 'cancelled')
+    finally:
+        sim.stop()
+
+    # and one of the models after it, which is told differently where the file to print is
+    sim = Sim('--bambu-x1', '--bambu-newer', '--bambu-serial=22E00A0SIM00003')
+    try:
+        print('\nBambu Lab, a newer model')
+        x, sample = cfg('bambu', printerId='22E00A0SIM00003'), lambda n: os.path.join(TMP, 'samples', n)
+        check('says which model it is', run(x, 'status')['model'] == 'P2S')
+        run(x, 'send', sample('small.gcode.3mf'), 'print', '')
+        st = wait_state(x, 'printing')
+        check('prints a file it was sent', st['state'] == 'printing' and st['file'] == 'small.gcode.3mf', st)
+        run(x, 'cancel')
+        check('stops', wait_state(x, 'cancelled')['state'] == 'cancelled')
     finally:
         sim.stop()
 

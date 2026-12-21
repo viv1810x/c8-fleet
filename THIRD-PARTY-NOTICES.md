@@ -49,6 +49,8 @@ depend on). The exact versions are in each `Cargo.lock`; run `cargo tree` in a c
 | tiny_http, ureq | Phone-to-computer pairing; talking to 3D printers | MIT or Apache-2.0 |
 | tungstenite | The WebSocket link to Elegoo printers | MIT or Apache-2.0 |
 | md5 | Checksums that Elegoo printers and PrusaLink's sign-in ask for | MIT or Apache-2.0 |
+| rustls, rustls-webpki, ring | The encrypted link to Bambu Lab printers | Apache-2.0, ISC or MIT (rustls); ISC (rustls-webpki); Apache-2.0 and ISC (ring) |
+| flate2, miniz_oxide | Unpacking sliced 3MF files, to draw the print | MIT or Apache-2.0 (miniz_oxide also Zlib) |
 | qrcode | QR codes | MIT or Apache-2.0 |
 | zbus, ashpd | Talking to the Linux desktop (screen sharing, power, media) | MIT |
 | windows (Microsoft's Rust bindings) | Talking to Windows in Fleet Agent for Windows | MIT or Apache-2.0 |
@@ -71,10 +73,11 @@ Fleet is not affiliated with or endorsed by Tailscale, Google, GitHub or any of 
 used only to say what Fleet works with.
 
 The same goes for 3D printers. Fleet talks to printers through the network interfaces their software offers
-(Moonraker for Klipper, OctoPrint, PrusaLink, and Elegoo's SDCP). It was written from the published descriptions of
-those interfaces and contains none of their code, logos or artwork. Fleet is not made, supported or endorsed by the
-Klipper, Moonraker, Mainsail, Fluidd or OctoPrint projects, by Prusa Research, by Elegoo, or by any other printer
-maker; those names belong to their owners and are used only to say what Fleet can be used with.
+(Moonraker for Klipper, OctoPrint, PrusaLink, Elegoo's SDCP, and the local network mode of Bambu Lab printers). It
+was written from the published descriptions of those interfaces (for Bambu Lab printers, whose maker does not
+publish one, from what their users have documented) and contains none of their code, logos or artwork. Fleet is not
+made, supported or endorsed by the Klipper, Moonraker, Mainsail, Fluidd or OctoPrint projects, by Prusa Research, by
+Elegoo, by Bambu Lab, or by any other printer maker; those names belong to their owners and are used only to say what Fleet can be used with.
 
 [OctoPrint is a registered trademark](https://octoprint.org) of Gina Häußge. Its
 [trademark policy](https://octoprint.org/trademark/) allows the name to be used for saying that a free product can

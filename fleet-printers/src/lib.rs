@@ -10,6 +10,7 @@
 //!   octoprint  any printer connected to an OctoPrint server
 //!   prusalink  printers that run PrusaLink
 //!   sdcp       Elegoo printers that speak SDCP, version 3
+//!   bambu      Bambu Lab printers, in their local-network mode
 //!
 //! Written from the published descriptions of those interfaces; none of their code is used here.
 //!
@@ -21,15 +22,20 @@ use std::{
     sync::{atomic::AtomicU64, Mutex, OnceLock},
 };
 
+mod bambu;
 mod cam;
 mod discover;
+mod ftps;
 pub mod gcode;
 mod http;
 mod moonraker;
+mod mqtt;
 mod octoprint;
 mod prusalink;
 pub mod render;
 mod sdcp;
+mod threemf;
+mod tls;
 mod upload;
 mod view;
 
@@ -86,6 +92,7 @@ pub(crate) fn driver(c: &Cfg) -> Result<Box<dyn Driver>, String> {
         "octoprint" => Box::new(octoprint::Octo::new(c)),
         "prusalink" => Box::new(prusalink::Prusa::new(c)),
         "sdcp" => Box::new(sdcp::Sdcp::new(c)),
+        "bambu" => Box::new(bambu::Bambu::new(c)),
         k => return Err(format!("Fleet does not know printers of the kind \"{k}\"")),
     })
 }
@@ -198,6 +205,10 @@ pub fn call(cfg: &Value, method: &str, p: &Value) -> R {
     }
     match method {
         "status" => {
+            // a printer that is being added is trusted as it shows itself now (see tls.rs)
+            if p["adding"].as_bool() == Some(true) && c.kind == "bambu" {
+                tls::forget(&c.id);
+            }
             let mut st = driver(&c)?.status()?;
             st["kind"] = json!(c.kind);
             view::fill_layers(&c, &mut st);

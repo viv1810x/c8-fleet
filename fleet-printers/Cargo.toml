@@ -3,7 +3,7 @@ name = "fleet-printers"
 version = "1.2.0"
 edition = "2021"
 license = "MIT"
-description = "3D printers for Fleet: Klipper (Moonraker), OctoPrint, PrusaLink and Elegoo (SDCP), a G-code model view and cameras. Used by the app, Fleet Web and Fleet Agent"
+description = "3D printers for Fleet: Klipper (Moonraker), OctoPrint, PrusaLink, Elegoo (SDCP) and Bambu Lab, a G-code model view and cameras. Used by the app, Fleet Web and Fleet Agent"
 
 [dependencies]
 serde_json = "1"
@@ -14,5 +14,9 @@ md5 = "0.7"
 base64 = "0.22"
 jpeg-encoder = "0.7"
 getrandom = "0.2"
+# Bambu Lab printers speak TLS on the home network (MQTT, file transfer, camera) and print from zipped files
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ring = "0.17"
+flate2 = "1"
 
 [workspace]

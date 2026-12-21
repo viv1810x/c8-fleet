@@ -8,7 +8,13 @@
 //
 // This file only defines things; app.js (loaded after it) calls in.
 
-const PKIND = { moonraker: 'Klipper', octoprint: 'OctoPrint', prusalink: 'Prusa', sdcp: 'Elegoo' };
+const PKIND = { moonraker: 'Klipper', octoprint: 'OctoPrint', prusalink: 'Prusa', sdcp: 'Elegoo', bambu: 'Bambu Lab' };
+// what a printer's password is called, and where the person finds it
+const pKeyName = (d) => (d.printer === 'prusalink' ? 'password' : d.printer === 'bambu' ? 'access code' : 'key');
+const pKeyTitle = (d) => (d.printer === 'prusalink' ? 'PrusaLink password' : d.printer === 'bambu' ? 'Access code' : 'API key');
+// what a person should know before a print is started from here
+const pStartNote = (d) => (d.printer === 'bambu' ? ' With a filament changer, Fleet starts the print with the filament in its first slot.' : '');
+const pKeyWhere = (d) => (d.printer === 'prusalink' ? 'It is shown on the printer’s screen under Settings, Network, PrusaLink.' : d.printer === 'bambu' ? 'It is shown on the printer’s screen: Settings, then the network (or LAN Only Mode) page.' : '');
 const pstat = {}, proute = {};
 let pgen = 0;
 const isPrinter = (d) => !!d && d.group === 'printer';
@@ -26,6 +32,7 @@ const fmtWhen = (t) => { if (!t) return ''; const d = new Date(t * 1000), now = 
 function perr(e, d) {
   const s = String((e && e.message) || e || '');
   if (/unknown (request|method)|printer\.call/i.test(s)) return 'That computer runs an older Fleet Agent. Update Fleet Agent on it (1.2 or newer) to reach printers through it.';
+  if (/does not know printers of the kind/i.test(s) && d && d.via) return 'That computer runs an older Fleet Agent, which does not know this kind of printer yet. Update Fleet Agent on it.';
   if (s.startsWith('AGENT:')) return agentErr(s, d && devices.find((x) => x.id === d.via));
   return s.length > 260 ? s.slice(0, 260) + '…' : s || 'Something went wrong';
 }
@@ -70,7 +77,7 @@ function pSnap(d) {
 function pMarks(octoOnly) {
   const el = document.createElement('div'); el.className = 'pmarks';
   el.append(octoOnly ? 'Fleet can be used with OctoPrint. It is an independent app, not made or supported by the OctoPrint project. '
-    : 'Fleet can be used with printers that run Klipper (through Moonraker), OctoPrint or PrusaLink, and with Elegoo printers. It is an independent app, not made, supported or endorsed by any of them; their names belong to their owners. ');
+    : 'Fleet can be used with printers that run Klipper (through Moonraker), OctoPrint or PrusaLink, and with Elegoo and Bambu Lab printers. It is an independent app, not made, supported or endorsed by any of them; their names belong to their owners. ');
   const a = document.createElement('a'); a.textContent = 'OctoPrint is a registered trademark'; a.href = 'https://octoprint.org'; a.target = '_blank'; a.rel = 'noopener';
   a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); invoke('open_url', { url: 'https://octoprint.org' }).catch(() => {}); };
   el.append(a, '.');
@@ -161,9 +168,9 @@ async function addFound(f, viaId) {
     dev.printerKey = key || '';
     const pn = pPanel('Adding ' + dev.name, ''); pn.wait('Checking that it answers…');
     let st = null;
-    try { st = await PR(dev, 'status', null, how); } catch (e) { st = { online: false, msg: perr(e, dev) }; }
+    try { st = await PR(dev, 'status', { adding: true }, how); } catch (e) { st = { online: false, msg: perr(e, dev) }; }
     if (!pn.open()) return;
-    if (st && st.needsKey) { pn.close(); toast(st.msg || 'The printer did not accept that key.', 7000); return needKey(st.msg); }
+    if (st && st.needsKey) { pn.close(); toast(st.msg || 'The printer did not accept that ' + pKeyName(dev) + '.', 7000); return needKey(st.msg); }
     if (!st || st.online === false) { pn.close(); return toast((st && st.msg) || 'The printer did not answer.', 8000); }
     if (st.name && !f.name) dev.name = st.name;
     try { await invoke('save_device', { device: dev }); } catch (e) { pn.close(); return toast(nice(e)); }
@@ -176,9 +183,9 @@ async function addFound(f, viaId) {
   };
   const needKey = (why) => {
     if (dev.printer === 'octoprint') return octoKey(dev, how, finish);
-    const isPrusa = dev.printer === 'prusalink';
-    ask(isPrusa ? 'PrusaLink password' : 'API key', [[isPrusa ? 'Password' : 'Key', '', 'text', 'password']], 'Add printer', ([k]) => (k ? finish(k) : toast('Enter it first', 3000, '')),
-      { sub: why || (isPrusa ? 'It is shown on the printer’s screen under Settings, Network, PrusaLink.' : 'This printer asks for an API key. You find it in Mainsail or Fluidd under Settings.') });
+    const label = pKeyName(dev);
+    ask(pKeyTitle(dev), [[label[0].toUpperCase() + label.slice(1), '', 'text', 'password']], 'Add printer', ([k]) => (k ? finish(k.trim()) : toast('Enter it first', 3000, '')),
+      { sub: why || pKeyWhere(dev) || 'This printer asks for an API key. You find it in Mainsail or Fluidd under Settings.' });
   };
   if (f.needsKey) needKey(); else finish('');
 }
@@ -206,7 +213,7 @@ async function octoKey(dev, how, done) {
 // printer can be used through that computer when this device is away from home.
 async function findVia(d) {
   if (d.via) return;
-  const ok = await Promise.all(pAgents().map(async (a) => { try { const st = await pVia(a.id, pcfg(d), 'status'); return st && st.online !== false ? a : null; } catch { return null; } }));
+  const ok = await Promise.all(pAgents().map(async (a) => { try { const st = await pVia(a.id, pcfg(d), 'status', { adding: true }); return st && st.online !== false ? a : null; } catch { return null; } }));
   const a = ok.find(Boolean), now = devices.find((x) => x.id === d.id);
   if (!a || !now || now.via) return;
   try { await invoke('save_device', { device: { ...now, via: a.id } }); now.via = a.id; d.via = a.id; toast('Away from home, Fleet reaches ' + pName(d) + ' through ' + pName(a) + '.', 5000, ''); } catch {}
@@ -218,7 +225,7 @@ function editPrinter(d) {
   const field = (label, value, ph, type) => { const l = document.createElement('label'); l.className = 'pf'; l.innerHTML = '<span></span>'; l.firstChild.textContent = label; const i = document.createElement('input'); i.value = value || ''; i.placeholder = ph || ''; if (type) i.type = type; i.autocapitalize = 'none'; i.autocomplete = 'off'; l.appendChild(i); pn.body.appendChild(l); return i; };
   const choice = (label, opts, value) => { const l = document.createElement('label'); l.className = 'pf'; l.innerHTML = '<span></span>'; l.firstChild.textContent = label; const s = document.createElement('select'); for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); } s.value = value; l.appendChild(s); pn.body.appendChild(l); return s; };
   const name = field('Name', d.name, 'Workshop printer'), host = field('Address', d.host, '192.168.1.50');
-  const keyLabel = d.printer === 'prusalink' ? 'Password' : 'Key';
+  const keyLabel = pKeyName(d)[0].toUpperCase() + pKeyName(d).slice(1);
   const key = d.printer === 'sdcp' ? null : field(keyLabel, d.printerKey, d.printer === 'moonraker' ? 'Only if the printer asks for one' : '', 'password');
   // where the picture comes from
   const camOpts = [['', 'The printer’s own camera'], ['url', 'A camera address']];
@@ -297,15 +304,17 @@ function openPrinter(d) {
     if (has && st.elapsed) meta.push(fmtDur(st.elapsed) + ' so far');
     if (busy && st.left) meta.push(fmtDur(st.left) + ' left');
     q('.pp-meta').textContent = meta.join(' · '); q('.pp-meta').hidden = !meta.length;
-    const m = q('.pp-msg'); m.textContent = st.msg || ''; m.hidden = !st.msg; m.classList.toggle('bad', st.state === 'error' || st.online === false);
+    const m = q('.pp-msg'); m.textContent = st.msg || st.note || ''; m.hidden = !(st.msg || st.note); m.classList.toggle('bad', st.state === 'error' || st.online === false);
     const t = q('.pp-temps'); t.textContent = '';
     for (const x of st.temps || []) { const s = document.createElement('div'); s.className = 'stat'; s.innerHTML = '<b></b><span></span><em></em>'; s.querySelector('b').textContent = Math.round(x.actual) + '°'; s.querySelector('span').textContent = x.name; s.querySelector('em').textContent = x.target ? '→ ' + Math.round(x.target) + '°' : ''; t.appendChild(s); }
     t.hidden = !(st.temps || []).length;
-    const sig = [st.state, st.needsKey, st.online].join('|'), bb = q('.pp-btns');
+    const may = !(st.caps && st.caps.control === false);
+    const sig = [st.state, st.needsKey, st.online, may].join('|'), bb = q('.pp-btns');
     if (bb.dataset.sig !== sig) {
       bb.dataset.sig = sig; bb.textContent = '';
-      if (st.needsKey) pbtn(d.printer === 'octoprint' ? 'Ask OctoPrint for a key' : 'Enter the ' + (d.printer === 'prusalink' ? 'password' : 'key'), () => rekey(), 'pri');
+      if (st.needsKey) pbtn(d.printer === 'octoprint' ? 'Ask OctoPrint for a key' : 'Enter the ' + pKeyName(d), () => rekey(), 'pri');
       else if (st.online === false) pbtn('Try again', () => tick(), '');
+      else if (!may) { /* the printer only lets Fleet watch: the note above says how to change that */ }
       else if (st.state === 'printing') { pbtn('Pause', () => act('pause', 'Pausing')); pbtn('Cancel print', confirmCancel, 'danger'); }
       else if (st.state === 'paused') { pbtn('Resume', () => act('resume', 'Resuming'), 'pri'); pbtn('Cancel print', confirmCancel, 'danger'); }
       bb.hidden = !bb.children.length;
@@ -315,7 +324,7 @@ function openPrinter(d) {
   const rekey = () => {
     const done = async (k) => { try { await invoke('save_device', { device: { ...d, printerKey: k } }); await load(); const now = devices.find((x) => x.id === d.id); if (now) openPrinter(now); } catch (e) { toast(nice(e)); } };
     if (d.printer === 'octoprint') return octoKey(d, proute[d.id] || 'direct', done);
-    ask(d.printer === 'prusalink' ? 'PrusaLink password' : 'API key', [['', '', 'text', 'password']], 'Save', ([k]) => k && done(k), { sub: d.printer === 'prusalink' ? 'It is shown on the printer’s screen under Settings, Network, PrusaLink.' : 'You find it in Mainsail or Fluidd under Settings.' });
+    ask(pKeyTitle(d), [['', '', 'text', 'password']], 'Save', ([k]) => k && done(k.trim()), { sub: pKeyWhere(d) || 'You find it in Mainsail or Fluidd under Settings.' });
   };
   async function tick() { const st = await refreshPrinter(d); paint(st); return st; }
 
@@ -406,8 +415,8 @@ function openPrinter(d) {
       const meta = [it.s ? fmtSize(it.s) : '', fmtWhen(it.t)].filter(Boolean).join(' · ');
       row('file', it.n, meta, () => {
         const st = pstat[d.id] || {}, items = [];
-        if (it.k !== false) items.push(['Print', () => sheet('Print ' + it.n + '?', [['Start printing', async () => { try { await PR(d, 'start', { path: it.p }); toast('Starting ' + it.n, 3500, ''); showSec('print'); tick(); } catch (e) { toast(perr(e, d), 8000); } }, '', 'play']], 'Check that the bed is clear and the printer is ready.'), '', 'play']);
-        if (!(st.caps && st.caps.view === false) && /\.(gcode|gco|gc|g)$/i.test(it.p)) items.push(['Look at the model', () => showPreview(it), '', 'layers']);
+        if (it.k !== false) items.push(['Print', () => sheet('Print ' + it.n + '?', [['Start printing', async () => { try { await PR(d, 'start', { path: it.p }); toast('Starting ' + it.n, 3500, ''); showSec('print'); tick(); } catch (e) { toast(perr(e, d), 8000); } }, '', 'play']], 'Check that the bed is clear and the printer is ready.' + pStartNote(d)), '', 'play']);
+        if (!(st.caps && st.caps.view === false) && (/\.(gcode|gco|gc|g)$/i.test(it.p) || (d.printer === 'bambu' && /\.3mf$/i.test(it.p)))) items.push(['Look at the model', () => showPreview(it), '', 'layers']);
         if (!r.readOnly) items.push(['Delete', () => sheet('Delete ' + it.n + '?', [['Delete from the printer', async () => { try { await PR(d, 'delete', { path: it.p }); go(path); } catch (e) { toast(perr(e, d), 7000); } }, 'danger', 'trash']], 'This cannot be undone.'), 'danger', 'trash']);
         sheet(it.n, items, meta);
       }, true);
@@ -450,7 +459,7 @@ function openPrinter(d) {
   pick.onchange = () => {
     const f = pick.files && pick.files[0]; pick.value = ''; if (!f) return;
     if (!f.size) return toast('That file is empty.', 4000);
-    sheet(f.name, [['Send and print now', () => send(f, true), '', 'play'], ['Just send it', () => send(f, false), '', 'upload']], fmtSize(f.size) + ' · check that the bed is clear before printing');
+    sheet(f.name, [['Send and print now', () => send(f, true), '', 'play'], ['Just send it', () => send(f, false), '', 'upload']], fmtSize(f.size) + ' · check that the bed is clear before printing.' + pStartNote(d));
   };
   secTarget = null;
 

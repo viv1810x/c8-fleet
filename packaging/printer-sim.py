@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Pretend 3D printers, for testing Fleet's printer support without a printer.
 
-Four kinds, each on its own port, each "printing" a file over a set time:
+Five kinds, each on its own port, each "printing" a file over a set time:
 
   --moonraker PORT   a Klipper printer (Moonraker)
   --octoprint PORT   OctoPrint
   --prusalink PORT   a Prusa printer (PrusaLink, signs in with HTTP Digest or a key)
   --sdcp PORT        an Elegoo printer (SDCP: WebSocket, UDP discovery on 127.0.0.1:3000, uploads in pieces)
+  --bambu PORT       a Bambu Lab printer in its local-network mode (MQTT on PORT, storage on PORT+1, camera on
+                     PORT+2, all behind TLS; needs the openssl program to make its certificate)
 
   --control PORT     for tests: GET /log (what the printers were told), POST /set (change a printer)
   --duration SECS    how long a print takes (default 60)
@@ -16,7 +18,7 @@ These follow the printers' published interfaces as Fleet understands them. They 
 what it means to do; they cannot prove that a real printer agrees. Only standard Python is needed
 (and ffmpeg, if the pretend cameras should show a picture).
 """
-import argparse, base64, hashlib, json, math, os, socket, struct, subprocess, sys, tempfile, threading, time, traceback
+import argparse, base64, hashlib, io, json, math, os, socket, ssl, struct, subprocess, sys, tempfile, threading, time, traceback, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
@@ -96,7 +98,7 @@ class Printer:
         self.dirs = {'parts'}
         self.path, self.state, self.acc, self.t0, self.job_id = '', 'standby', 0.0, 0.0, 0
         self.log, self.klippy, self.connected, self.allow, self.deny, self.camera = [], 'ready', True, False, False, True
-        self.tokens, self.partial = {}, {}
+        self.tokens, self.partial, self.watch = {}, {}, False
 
     def note(self, *words):
         with self.lock:
@@ -150,7 +152,7 @@ class Printer:
         with self.lock:
             if 'progress' in d:
                 self.acc, self.t0 = d['progress'] * self.duration, time.time()
-            for k in ('state', 'klippy', 'connected', 'allow', 'deny', 'camera', 'key', 'duration'):
+            for k in ('state', 'klippy', 'connected', 'allow', 'deny', 'camera', 'key', 'duration', 'watch'):
                 if k in d:
                     setattr(self, k, d[k])
 
@@ -739,6 +741,403 @@ def udp_discovery(P, cls, host='127.0.0.1'):
             s.sendto(json.dumps({'Id': 'sim', 'Data': {'Name': 'Sim ' + cls.model, 'MachineName': cls.model, 'BrandName': 'ELEGOO', 'MainboardIP': host, 'MainboardID': cls.board, 'ProtocolVersion': 'V3.0.0', 'FirmwareVersion': 'V1.1.29'}}).encode(), who)
 
 
+# ---------------------------------------------------------------- Bambu Lab
+
+def threemf(gcode, plate=1):
+    """A sliced 3MF file: a zip with the G-code of one plate inside."""
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr('3D/3dmodel.model', '<model/>')
+        z.writestr('Metadata/plate_%d.gcode' % plate, gcode)
+        z.writestr('Metadata/plate_%d.png' % plate, b'')
+    return b.getvalue()
+
+
+def unsliced():
+    """A 3MF file as a slicer saves a project: the model, but no plate sliced."""
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr('3D/3dmodel.model', '<model/>')
+        z.writestr('Metadata/model_settings.config', '<config/>')
+    return b.getvalue()
+
+
+def _der(tag, content):
+    n = len(content)
+    if n < 128:
+        return bytes([tag, n]) + content
+    lb = n.to_bytes((n.bit_length() + 7) // 8, 'big')
+    return bytes([tag, 0x80 | len(lb)]) + lb + content
+
+
+def bambu_cert(serial):
+    """A certificate like these printers show: of the first kind (no version, no extensions), an RSA key,
+    named after the serial number, issued by "BBL CA". Returns (certificate file, key file)."""
+    d = tempfile.mkdtemp(prefix='printer-sim-cert-')
+    run = lambda *a, **k: subprocess.run(a, check=True, capture_output=True, timeout=60, **k)
+    run('openssl', 'genrsa', '-out', d + '/ca.key', '2048')
+    run('openssl', 'genrsa', '-out', d + '/leaf.key', '2048')
+    spki = run('openssl', 'pkey', '-in', d + '/leaf.key', '-pubout', '-outform', 'DER').stdout
+    name = lambda pairs: _der(0x30, b''.join(_der(0x31, _der(0x30, _der(0x06, oid) + _der(0x0C, text.encode()))) for oid, text in pairs))
+    alg = _der(0x30, _der(0x06, bytes.fromhex('2a864886f70d01010b')) + _der(0x05, b''))
+    tbs = _der(0x30, _der(0x02, os.urandom(8).replace(b'\x00', b'\x01')[:7].rjust(8, b'\x01')) + alg + name([(b'\x55\x04\x0a', 'BBL Technologies Co., Ltd'), (b'\x55\x04\x03', 'BBL CA')]) +
+               _der(0x30, _der(0x17, b'250101000000Z') + _der(0x17, b'450101000000Z')) + name([(b'\x55\x04\x03', serial)]) + spki)
+    sig = run('openssl', 'dgst', '-sha256', '-sign', d + '/ca.key', input=tbs).stdout
+    cert = _der(0x30, tbs + alg + _der(0x03, b'\x00' + sig))
+    b64 = base64.b64encode(cert).decode()
+    open(d + '/leaf.pem', 'w').write('-----BEGIN CERTIFICATE-----\n' + ''.join(b64[i:i + 64] + '\n' for i in range(0, len(b64), 64)) + '-----END CERTIFICATE-----\n')
+    return d + '/leaf.pem', d + '/leaf.key'
+
+
+class Bambu:
+    """One pretend Bambu Lab printer: how it is (MQTT), its storage (FTP) and its camera, on three ports side
+    by side (a real one has 8883, 990 and 6000), all behind TLS, all with the access code as the password."""
+
+    def __init__(self, P, host, port, serial, x1=False, ssdp=0, name='Sim P1S', newer=False):
+        self.P, self.host, self.port, self.serial, self.x1, self.name, self.newer = P, host, port, serial, x1, name, newer
+        self.task, self.gfile = '', ''
+        cert, key = bambu_cert(serial)
+        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ctx.load_cert_chain(cert, key)
+        self.ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        for i, fn in enumerate((self.mqtt, self.ftp, self.cam)):
+            if i == 2 and x1:
+                continue  # that family sends video elsewhere; nothing listens here
+            srv = socket.socket()
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind((host, port + i))
+            srv.listen(16)
+            threading.Thread(target=self.accept, args=(srv, fn), daemon=True).start()
+        if ssdp:
+            threading.Thread(target=self.announce, args=(('127.0.0.1', ssdp),), daemon=True).start()
+
+    def accept(self, srv, fn):
+        while True:
+            c, _ = srv.accept()
+            threading.Thread(target=self.guard, args=(c, fn), daemon=True).start()
+
+    def guard(self, c, fn):
+        try:
+            c.settimeout(120)
+            c = self.ctx.wrap_socket(c, server_side=True)
+            fn(c)
+        except (OSError, EOFError, ValueError):
+            pass
+        except Exception:
+            traceback.print_exc()
+        finally:
+            try:
+                c.close()
+            except OSError:
+                pass
+
+    def announce(self, to):
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        text = ('NOTIFY * HTTP/1.1\r\nHost: 239.255.255.250:1990\r\nServer: UPnP/1.0\r\nLocation: %s:%d\r\nNT: urn:bambulab-com:device:3dprinter:1\r\nNTS: ssdp:alive\r\n'
+                'USN: %s\r\nCache-Control: max-age=1800\r\nDevModel.bambu.com: %s\r\nDevName.bambu.com: %s\r\nDevConnect.bambu.com: lan\r\nDevBind.bambu.com: free\r\n\r\n'
+                % (self.host, self.port, self.serial, 'BL-P001' if self.x1 else 'C12', self.name)).encode()
+        while True:
+            try:
+                u.sendto(text, to)
+            except OSError:
+                pass
+            time.sleep(0.5)
+
+    def layers(self, path):
+        try:
+            z = zipfile.ZipFile(io.BytesIO(self.P.files[path]))
+            return sum(z.read(n).count(b';LAYER_CHANGE') for n in z.namelist() if n.endswith('.gcode'))
+        except (KeyError, zipfile.BadZipFile):
+            return 0
+
+    def status(self):
+        P = self.P
+        pr = P.progress()
+        n, nt, b, bt = P.temps()
+        st = {'standby': 'IDLE', 'printing': 'RUNNING', 'paused': 'PAUSE', 'complete': 'FINISH', 'cancelled': 'FAILED', 'error': 'FAILED'}.get(P.state, 'IDLE')
+        total, active = (self.layers(P.path) if P.path else 0), P.busy()
+        return {'command': 'push_status', 'sequence_id': str(int(time.time() * 10) % 100000), 'gcode_state': st,
+                'mc_percent': int(pr * 100) if P.path else 0, 'mc_remaining_time': int(round((P.duration - P.elapsed()) / 60)) if active else 0,
+                'layer_num': int(pr * total), 'total_layer_num': total, 'stg_cur': 0 if st == 'RUNNING' else 16 if st == 'PAUSE' else 255,
+                'nozzle_temper': round(n, 1), 'nozzle_target_temper': nt, 'bed_temper': round(b, 1), 'bed_target_temper': bt, 'chamber_temper': 34 if self.x1 else 5,
+                'subtask_name': self.task if P.path else '', 'gcode_file': self.gfile if P.path else '', 'print_error': {'cancelled': 0x0300400C, 'error': 0x05004003}.get(P.state, 0),
+                'gcode_start_time': str(int(time.time() - P.elapsed())) if active else '0', 'print_type': 'local' if P.path else 'idle',
+                'ipcam': dict({'ipcam_dev': '1', 'ipcam_record': 'enable'}, **({'rtsp_url': 'rtsps://%s:322/streaming/live/1' % self.host} if self.x1 else {})),
+                'fun': '3EC1AFFF9CFF' if P.watch is True else '3EC18FFF9CFF', 'ams': {'ams': [], 'version': 3}, 'wifi_signal': '-45dBm', 'sdcard': True, 'hms': []}
+
+    def request(self, msg):
+        """What the printer answers to one request: a list of reports."""
+        P = self.P
+        if (msg.get('pushing') or {}).get('command') == 'pushall':
+            return [{'print': self.status()}]
+        if (msg.get('info') or {}).get('command') == 'get_version':
+            return [{'info': {'command': 'get_version', 'sequence_id': msg['info'].get('sequence_id', '0'), 'module': [
+                {'name': 'ota', 'project_name': 'N7' if self.newer else 'C12', 'sw_ver': '01.08.02.00', 'hw_ver': 'OTA', 'sn': self.serial, 'product_name': 'Bambu Lab P2S' if self.newer else 'Bambu Lab X1 Carbon' if self.x1 else 'Bambu Lab P1S'},
+                {'name': 'esp32', 'project_name': 'C12', 'sw_ver': '01.11.33.47', 'hw_ver': 'AP04', 'sn': self.serial}]}}]
+        pr = msg.get('print')
+        if not isinstance(pr, dict):
+            return []
+        cmd, out = pr.get('command'), dict(pr)
+        if cmd not in ('pause', 'resume', 'stop', 'project_file', 'gcode_file'):
+            return []
+        if P.watch:  # as newer firmware does outside "Developer Mode"
+            out.update(result='failed', reason='mqtt message verify failed', err_code=84033543)
+            return [{'print': out}]
+        ok, why = False, ''
+        if cmd in ('pause', 'resume', 'stop'):
+            ok = P.job({'stop': 'cancel'}.get(cmd, cmd))
+        elif cmd == 'project_file':
+            # (this family is told where the file is on its memory card; newer ones, where it was sent to)
+            url, card = pr.get('url', ''), 'file:///sdcard/'
+            path = url[len(card):] if url.startswith(card) and not self.newer else url[len('ftp:///'):] if url.startswith('ftp:///') and self.newer else None
+            data = P.files.get(path)
+            if path is None:
+                why = 'unsupported url'
+            elif data is None:
+                why = 'file not found'
+            elif pr.get('param') not in zipfile.ZipFile(io.BytesIO(data)).namelist():
+                why = 'no such plate in the file'
+            else:
+                why = P.start(path)
+                ok = not why
+                if ok:
+                    self.task = pr.get('subtask_name', '')
+                    self.gfile = '/data/' + pr['param'] if self.x1 else path.rsplit('/', 1)[-1]
+        out.update(result='success' if ok else 'fail', reason=why)
+        return [{'print': out}]
+
+    def mqtt(self, s):
+        P, lock = self.P, threading.Lock()
+
+        def recv(n):
+            b = b''
+            while len(b) < n:
+                d = s.recv(n - len(b))
+                if not d:
+                    raise EOFError
+                b += d
+            return b
+
+        def packet():
+            first, n, shift = recv(1)[0], 0, 0
+            while True:
+                b = recv(1)[0]
+                n |= (b & 127) << shift
+                shift += 7
+                if not b & 128:
+                    return first, recv(n)
+
+        def send(first, body):
+            n, ln = len(body), b''
+            while True:
+                b, n = n % 128, n // 128
+                ln += bytes([b | 128 if n else b])
+                if not n:
+                    break
+            with lock:
+                s.sendall(bytes([first]) + ln + body)
+
+        def text(b, i):
+            n = struct.unpack('>H', b[i:i + 2])[0]
+            return b[i + 2:i + 2 + n].decode('utf-8', 'replace'), i + 2 + n
+
+        first, body = packet()
+        if first >> 4 != 1:
+            return
+        _, i = text(body, 0)
+        flags = body[i + 1]
+        _, i = text(body, i + 4)
+        user = pw = ''
+        if flags & 0x80:
+            user, i = text(body, i)
+        if flags & 0x40:
+            pw, i = text(body, i)
+        if user != 'bblp' or pw != P.key:
+            return send(0x20, b'\x00\x05')
+        send(0x20, b'\x00\x00')
+        topic = 'device/%s/report' % self.serial
+        told = {'on': False, 'last': {}}
+        report = lambda o: send(0x30, struct.pack('>H', len(topic)) + topic.encode() + json.dumps(o).encode())
+
+        def tick():
+            try:
+                while True:
+                    time.sleep(0.4)
+                    if not told['on']:
+                        continue
+                    now = self.status()
+                    if self.x1:
+                        report({'print': now})
+                        continue
+                    # this family only says what changed since the last time; all of it only when asked
+                    part = {k: v for k, v in now.items() if told['last'].get(k) != v or k == 'command'}
+                    told['last'] = now
+                    if len(part) > 2:
+                        report({'print': part})
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=tick, daemon=True).start()
+        while True:
+            first, body = packet()
+            kind = first >> 4
+            if kind == 8:
+                want, _ = text(body, 2)
+                # (no "+": some of these printers refuse it, and Fleet has to cope)
+                ok = want in (topic, '#')
+                send(0x90, body[:2] + (b'\x00' if ok else b'\x80'))
+                if ok:
+                    told['last'], told['on'] = self.status(), True
+            elif kind == 3:
+                t, i = text(body, 0)
+                if first & 6:
+                    send(0x40, body[i:i + 2])
+                    i += 2
+                if t != 'device/%s/request' % self.serial:
+                    continue
+                try:
+                    msg = json.loads(body[i:])
+                except ValueError:
+                    continue
+                for o in self.request(msg):
+                    report(o)
+                if 'pushing' in msg:
+                    told['last'] = self.status()
+            elif kind == 12:
+                send(0xD0, b'')
+            elif kind == 14:
+                return
+
+    def listing(self, d):
+        P = self.P
+        dirs, files = P.ls(d)
+        j = lambda n: (d + '/' + n).strip('/')
+        stamp = lambda t: time.strftime('%b %d %H:%M', time.gmtime(t))
+        out = ['drwxr-xr-x   2 root  root         0 %s %s' % (stamp(time.time() - 86400), n) for n in dirs]
+        out += ['-rw-rw-rw-   1 root  root  %8d %s %s' % (len(P.files[j(n)]), stamp(P.times.get(j(n), 0)), n) for n in files]
+        return ''.join(l + '\r\n' for l in out)
+
+    def ftp(self, s):
+        P = self.P
+        say = lambda t: s.sendall((t + '\r\n').encode())
+
+        def line():
+            b = b''
+            while not b.endswith(b'\n'):
+                d = s.recv(1)
+                if not d:
+                    raise EOFError
+                b += d
+            return b.decode('utf-8', 'replace').rstrip('\r\n')
+
+        norm = lambda p: p.strip().strip('/')
+        say('220 Sim printer storage')
+        user, authed, pasv, rest, private = '', False, None, 0, False
+        while True:
+            cmd, _, arg = line().partition(' ')
+            cmd = cmd.upper()
+            if cmd == 'USER':
+                user = arg
+                say('331 Password, please')
+            elif cmd == 'PASS':
+                authed = user == 'bblp' and arg == P.key
+                say('230 Welcome' if authed else '530 Login incorrect')
+            elif cmd == 'QUIT':
+                return say('221 Bye')
+            elif not authed:
+                say('530 Please log in')
+            elif cmd == 'PBSZ':
+                say('200 PBSZ=0')
+            elif cmd == 'PROT':
+                private = arg.strip().upper() == 'P'
+                say('200 Protection level set')
+            elif cmd in ('TYPE', 'NOOP'):
+                say('200 OK')
+            elif cmd == 'PASV':
+                if pasv:
+                    pasv.close()
+                pasv = socket.socket()
+                pasv.bind((self.host, 0))
+                pasv.listen(1)
+                pasv.settimeout(10)
+                p = pasv.getsockname()[1]
+                say('227 Entering Passive Mode (%s,%d,%d)' % (self.host.replace('.', ','), p >> 8, p & 255))
+            elif cmd == 'SIZE':
+                d = P.files.get(norm(arg))
+                say('213 %d' % len(d) if d is not None else '550 No such file')
+            elif cmd == 'REST':
+                rest = int(arg)
+                say('350 Restarting at %d' % rest)
+            elif cmd == 'DELE':
+                say('250 Deleted' if norm(arg) in P.files and not P.remove(norm(arg)) else '550 Cannot delete that')
+            elif cmd == 'RMD':
+                say('250 Removed' if norm(arg) in P.dirs and not P.remove(norm(arg)) else '550 Cannot remove that')
+            elif cmd in ('LIST', 'RETR', 'STOR'):
+                p, start, rest = norm(arg), rest, 0
+                if not pasv:
+                    say('425 Use PASV first')
+                    continue
+                if (cmd == 'LIST' and p and p not in P.dirs) or (cmd == 'RETR' and p not in P.files) or (cmd == 'STOR' and P.busy() and P.path == p):
+                    pasv.close()
+                    pasv = None
+                    say('550 No such file or folder, or it is in use')
+                    continue
+                say('150 Here it comes')
+                c, _ = pasv.accept()
+                pasv.close()
+                pasv = None
+                c.settimeout(60)
+                try:
+                    if private:
+                        c = self.ctx.wrap_socket(c, server_side=True)
+                        if not c.session_reused:
+                            # as these printers' storage does: the second connection must continue the first one's session
+                            c.close()
+                            say('522 SSL connection failed: session reuse required')
+                            continue
+                    if cmd == 'LIST':
+                        c.sendall(self.listing(p).encode())
+                    elif cmd == 'RETR':
+                        c.sendall(P.files[p][start:])
+                    else:
+                        buf = bytearray()
+                        while True:
+                            d = c.recv(65536)  # (a connection cut off without a goodbye raises here: the file is not kept)
+                            if not d:
+                                break
+                            buf += d
+                        P.put(p, bytes(buf))
+                    if private and cmd != 'STOR':
+                        try:
+                            c = c.unwrap()
+                        except (OSError, ValueError):
+                            pass
+                    c.close()
+                    say('226 Done')
+                except (OSError, EOFError):
+                    c.close()
+                    say('426 Connection closed; transfer aborted')
+            else:
+                say('502 Not implemented')
+
+    def cam(self, s):
+        P, head = self.P, b''
+        while len(head) < 80:
+            d = s.recv(80 - len(head))
+            if not d:
+                return
+            head += d
+        size, kind = struct.unpack('<II', head[:8])
+        user, pw = head[16:48].rstrip(b'\0').decode('utf-8', 'replace'), head[48:80].rstrip(b'\0').decode('utf-8', 'replace')
+        if (size, kind) != (0x40, 0x3000) or user != 'bblp' or pw != P.key:
+            return
+        while P.camera and FRAMES:
+            f = frame()
+            s.sendall(struct.pack('<IIII', len(f), 0, 1, 0) + f)
+            time.sleep(0.25)
+
+
 # ---------------------------------------------------------------- for tests
 
 class Control(H):
@@ -766,7 +1165,7 @@ def serve(cls, port, P=None, host='127.0.0.1', **attrs):
 
 def main():
     ap = argparse.ArgumentParser(description='Pretend 3D printers for testing Fleet.')
-    for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp', 'control'):
+    for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp', 'bambu', 'control'):
         ap.add_argument('--' + k, type=int, default=0, metavar='PORT')
     ap.add_argument('--duration', type=float, default=60)
     ap.add_argument('--key', default='sim-key', help='the key or password OctoPrint and PrusaLink ask for')
@@ -775,8 +1174,12 @@ def main():
     ap.add_argument('--resin', action='store_true', help='SDCP: be a resin printer (Saturn) instead of a Centauri Carbon')
     ap.add_argument('--prusa-raw', action='store_true', help='PrusaLink: hand files out the way PrusaLink on a Raspberry Pi does')
     ap.add_argument('--bare-names', action='store_true', help='SDCP: want file names without their folder when starting')
+    ap.add_argument('--bambu-x1', action='store_true', help='Bambu Lab: be of the X1 family (whole reports each time, jobs named by their plate, a video camera)')
+    ap.add_argument('--bambu-newer', action='store_true', help='Bambu Lab: with --bambu-x1, be one of the models after it (P2S): the same, but told differently where a file is')
+    ap.add_argument('--bambu-serial', default='01P00A0SIM00001', help='Bambu Lab: the serial number')
+    ap.add_argument('--bambu-ssdp', type=int, default=0, metavar='PORT', help='Bambu Lab: announce the printer to this UDP port on 127.0.0.1 (real ones broadcast to 2021)')
     ap.add_argument('--samples', default='', metavar='DIR')
-    ap.add_argument('--spread', action='store_true', help='one address each, as on a real network: Klipper 127.0.0.1, OctoPrint 127.0.0.2, Prusa 127.0.0.3, Elegoo 127.0.0.4')
+    ap.add_argument('--spread', action='store_true', help='one address each, as on a real network: Klipper 127.0.0.1, OctoPrint 127.0.0.2, Prusa 127.0.0.3, Elegoo 127.0.0.4, Bambu Lab 127.0.0.6')
     ap.add_argument('--host', default='127.0.0.1', help='the address to listen on (without --spread)')
     ap.add_argument('--name', default='klipper-sim', help='what the Klipper printer calls itself')
     a = ap.parse_args()
@@ -784,7 +1187,9 @@ def main():
     make_frames()
     if a.samples:
         os.makedirs(a.samples, exist_ok=True)
-        for name, data in (('cube.gcode', sample_cube()), ('vase.gcode', sample_vase()), ('small.gcode', sample_cube(12, 3))):
+        for name, data in (('cube.gcode', sample_cube()), ('vase.gcode', sample_vase()), ('small.gcode', sample_cube(12, 3)),
+                           ('small.gcode.3mf', threemf(sample_cube(12, 3))), ('second-plate.gcode.3mf', threemf(sample_cube(12, 3), 2)),
+                           ('unsliced.3mf', unsliced())):
             open(os.path.join(a.samples, name), 'wb').write(data)
     if a.moonraker:
         Control.printers['moonraker'] = P = Printer('moonraker', a.duration, a.moonraker_key)
@@ -803,6 +1208,15 @@ def main():
             P.times, P.dirs = {'tower.ctb': int(time.time()) - 100, 'rook.goo': int(time.time()) - 5000}, set()
         cls = serve(Sdcp, a.sdcp, P, host=at(4), fdm=not a.resin, model='Saturn 4 Ultra' if a.resin else 'Centauri Carbon', bare=a.bare_names)
         threading.Thread(target=udp_discovery, args=(P, cls, at(4)), daemon=True).start()
+    if a.bambu:
+        Control.printers['bambu'] = P = Printer('bambu', a.duration, a.key)
+        # these print zipped files with the G-code inside
+        P.files = {n + '.3mf': threemf(d) for n, d in P.files.items()}
+        P.times = {n + '.3mf': t for n, t in P.times.items()}
+        try:
+            Bambu(P, at(6), a.bambu, a.bambu_serial, x1=a.bambu_x1, ssdp=a.bambu_ssdp, name='Sim P2S' if a.bambu_newer else 'Sim X1' if a.bambu_x1 else 'Sim P1S', newer=a.bambu_newer)
+        except (OSError, subprocess.SubprocessError) as e:
+            print('no Bambu Lab printer (its certificate could not be made: %s)' % e, file=sys.stderr)
     if a.control:
         serve(Control, a.control)
     print('ready', flush=True)

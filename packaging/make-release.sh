@@ -3,7 +3,7 @@
 #   packaging/make-release.sh [output-dir]
 # Expects the release builds to exist already:
 #   cargo tauri build --no-bundle                                                     -> src-tauri/target/release/fleet
-#   cargo build --release --manifest-path fleet-agent/Cargo.toml --target x86_64-unknown-linux-musl
+#   CC_x86_64_unknown_linux_musl=gcc cargo build --release --manifest-path fleet-agent/Cargo.toml --target x86_64-unknown-linux-musl
 #   CC_x86_64_unknown_linux_musl=gcc cargo build --release --manifest-path fleet-web/Cargo.toml --target x86_64-unknown-linux-musl
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

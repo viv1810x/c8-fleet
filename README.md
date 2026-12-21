@@ -64,7 +64,7 @@ then pick it under the printer's *Edit*, *Camera*.
 
 | The printer runs | Notes | How it was checked |
 | --- | --- | --- |
-| Klipper with Moonraker (the software behind Mainsail and Fluidd) | | Against the real Moonraker, with a stand-in for Klipper |
+| Klipper with Moonraker (the software behind Mainsail and Fluidd) | Many printers ship with it, among them Elegoo's Neptune 4 family; on others the owner has installed it | Against the real Moonraker, with a stand-in for Klipper |
 | OctoPrint | Also the way to use a printer that has no network of its own: connect it to an OctoPrint server | Against the real OctoPrint 2.0 with its virtual printer |
 | PrusaLink | Binary G-code (`.bgcode`) can be sent and printed, but its model is not drawn yet | Against a stand-in written from Prusa's description of PrusaLink |
 | Elegoo's network protocol SDCP, version 3 | Centauri Carbon and recent resin printers such as Saturn 4 Ultra and Mars 5 Ultra. Resin prints have no path to draw, so they show the layer count only. Cameras that only offer RTSP are not shown | Against a stand-in written from the protocol's description |

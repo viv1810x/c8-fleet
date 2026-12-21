@@ -75,7 +75,7 @@ pub struct Run {
 
 #[derive(Default)]
 struct Input {
-    /// Ctrl, Alt or Windows key held: bit 0 Ctrl, 1 Alt, 2 Windows
+    /// Ctrl, Alt, the Windows key or Shift held: 1 Ctrl, 2 Alt, 4 Windows, 8 Shift
     mods: u8,
     /// parts of a wheel step not sent yet
     wheel: (f64, f64),
@@ -563,8 +563,9 @@ struct Capture {
     dh: usize,
     dup: Option<Dup>,
     gdi: Option<GdiSource>,
-    /// when to try (again) for the fast way
+    /// when to try (again) for the fast way, and how often that has failed in a row
     try_dup: Instant,
+    open_fails: u32,
     scaler: Option<Scaler>,
     clean: Vec<u8>,
     have: bool,
@@ -576,7 +577,7 @@ struct Capture {
 
 impl Capture {
     fn new(m: &Mon, dw: usize, dh: usize) -> Capture {
-        Capture { m: m.clone(), dw, dh, dup: None, gdi: None, try_dup: Instant::now(), scaler: None, clean: vec![0; dw * dh * 4], have: false, said: String::new(), t_read: Duration::ZERO, t_shrink: Duration::ZERO }
+        Capture { m: m.clone(), dw, dh, dup: None, gdi: None, try_dup: Instant::now(), open_fails: 0, scaler: None, clean: vec![0; dw * dh * 4], have: false, said: String::new(), t_read: Duration::ZERO, t_shrink: Duration::ZERO }
     }
 
     fn fast(&self) -> bool {
@@ -604,10 +605,16 @@ impl Capture {
                     self.dup = Some(d);
                     self.gdi = None;
                     self.have = false; // read it afresh
+                    self.open_fails = 0;
                 }
                 Err(e) => {
-                    self.try_dup = Instant::now() + Duration::from_secs(5);
-                    if e != self.said {
+                    // Right after the view changed, the capture before this one may still hold the
+                    // monitor (Windows allows one reader per program): look again soon a few times,
+                    // then only now and then. The slow way fills in meanwhile.
+                    self.open_fails += 1;
+                    let quick = self.open_fails <= 12;
+                    self.try_dup = Instant::now() + if quick { Duration::from_millis(150) } else { Duration::from_secs(5) };
+                    if !quick && e != self.said {
                         eprintln!("screen: using the slower way to read the screen ({e})");
                         self.said = e;
                     }
@@ -621,7 +628,11 @@ impl Capture {
                 Ok(changed) => {
                     self.t_read = d.took;
                     self.dup = Some(d);
-                    return Ok(changed);
+                    if self.have {
+                        return Ok(changed);
+                    }
+                    // nothing from the fast way yet (it only speaks up when the screen changes):
+                    // take this one picture the slow way, so a still screen shows at once
                 }
                 Err(e) => {
                     // normal when the screen mode changes or a protected screen comes up: try again shortly
@@ -646,6 +657,9 @@ impl Capture {
         self.t_read = t.elapsed();
         let (p, w, h) = self.gdi.as_ref().map(|g| (g.full.bits as *const u8, g.full.w as usize, g.full.h as usize)).unwrap();
         unsafe { self.shrink(p, w * 4, w, h) };
+        if self.dup.is_some() {
+            self.gdi = None; // that was the one-off; the fast way carries on from here
+        }
         Ok(true)
     }
 }
@@ -682,7 +696,7 @@ impl Stats {
     fn report(&mut self, idx: usize, cap: &Capture) {
         let since = *self.since.get_or_insert_with(Instant::now);
         // a first line soon after someone starts watching, then one every half minute
-        if since.elapsed() < Duration::from_secs(if self.told { 30 } else { 3 }) {
+        if since.elapsed() < Duration::from_secs(if self.told { 30 } else { 2 }) {
             return;
         }
         if self.n > 0 {
@@ -834,8 +848,9 @@ impl Run {
                 if canvas.is_none() {
                     canvas = Canvas::new(w, h);
                 }
-                // with the fast way this waits (at most one picture's time) until the screen changes
-                let got = cap.update(gap);
+                // with the fast way this waits until the screen changes (at most one picture's
+                // time, and never long, so that "stop" is noticed)
+                let got = cap.update(gap.min(Duration::from_millis(100)));
                 match (got, canvas.as_mut()) {
                     (Ok(_), Some(c)) if cap.have => {
                         fails = 0;
@@ -868,8 +883,11 @@ impl Run {
                     }
                 }
                 stats.report(idx, &cap);
-                if let Some(rest) = gap.checked_sub(t0.elapsed()) {
-                    std::thread::sleep(rest);
+                while let Some(rest) = gap.checked_sub(t0.elapsed()) {
+                    if stopped.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(rest.min(Duration::from_millis(50)));
                 }
             }
         });
@@ -979,14 +997,34 @@ impl Run {
         if let Some((vk, ext)) = special(sym) {
             return key_vk(vk, ext, down);
         }
-        let Some(ch) = keysym_char(sym) else { return };
-        // With Ctrl, Alt or the Windows key held, press the real key so shortcuts (Ctrl+C...) work.
-        if self.input.lock().unwrap().mods != 0 {
+        let Some(mut ch) = keysym_char(sym) else { return };
+        // With Ctrl, Alt, the Windows key or Shift held, press the real key: shortcuts (Ctrl+C...)
+        // work, and Shift gives the capital letter or the upper sign as on a real keyboard.
+        let mods = self.input.lock().unwrap().mods;
+        if mods != 0 {
             let mut u = [0u16; 2];
             if ch.encode_utf16(&mut u).len() == 1 {
+                // low byte: the key; high byte: what this character needs held (1 Shift, 2 Ctrl, 4 Alt)
                 let r = unsafe { VkKeyScanW(u[0]) };
-                if r != -1 {
-                    return key_vk((r & 0xff) as u16, false, down);
+                let (vk, needs) = ((r & 0xff) as u16, ((r >> 8) & 0xff) as u8);
+                if r != -1 && (needs & !1 == 0 || mods & !SHIFT != 0) {
+                    // a character that itself needs Shift (Ctrl+Shift+A sent as Ctrl + "A")
+                    let add_shift = needs & 1 != 0 && mods & SHIFT == 0;
+                    if add_shift && down {
+                        key_vk(0xA0, false, true);
+                    }
+                    key_vk(vk, false, down);
+                    if add_shift && !down {
+                        key_vk(0xA0, false, false);
+                    }
+                    return;
+                }
+            }
+            // Shift with a character this keyboard has no key for: its capital, if it has one
+            if mods == SHIFT {
+                let mut up = ch.to_uppercase();
+                if let (Some(c), None) = (up.next(), up.next()) {
+                    ch = c;
                 }
             }
         }
@@ -1039,12 +1077,13 @@ fn keysym_char(sym: u32) -> Option<char> {
     }
 }
 
-/// keysym -> (Windows key, "extended" key, which held-modifier bit it sets). Shift is a real key
-/// press too, but it does not turn typing into a shortcut, so it sets no bit.
+const SHIFT: u8 = 8;
+
+/// keysym -> (Windows key, "extended" key, which held-modifier bit it sets).
 fn modifier(sym: u32) -> Option<(u16, bool, u8)> {
     Some(match sym {
-        0xffe1 => (0xA0, false, 0),          // Shift
-        0xffe2 => (0xA1, false, 0),
+        0xffe1 => (0xA0, false, SHIFT),      // Shift
+        0xffe2 => (0xA1, false, SHIFT),
         0xffe3 => (0xA2, false, 1),          // Control
         0xffe4 => (0xA3, true, 1),
         0xffe9 | 0xff7e => (0xA4, false, 2), // Alt

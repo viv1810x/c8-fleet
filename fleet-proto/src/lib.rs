@@ -152,8 +152,23 @@ pub struct Receiver {
 
 impl Sender {
     pub async fn send(&mut self, m: &Msg) -> io::Result<()> {
+        self.send_all(std::slice::from_ref(m)).await
+    }
+
+    /// Several messages in one write: they leave together and arrive together, in this order.
+    /// (A key's press and its release, say: sent apart, a slow link could hold the release back.)
+    pub async fn send_all(&mut self, msgs: &[Msg]) -> io::Result<()> {
+        let mut wire = Vec::new();
+        for m in msgs {
+            self.seal(m, &mut wire)?;
+        }
+        self.w.write_all(&wire).await?;
+        self.w.flush().await
+    }
+
+    fn seal(&mut self, m: &Msg, wire: &mut Vec<u8>) -> io::Result<()> {
         let plain = m.encode();
-        let mut wire = Vec::with_capacity(plain.len() + 64);
+        wire.reserve(plain.len() + 64);
         let mut chunks: Vec<&[u8]> = plain.chunks(SEGMENT).collect();
         if chunks.is_empty() {
             chunks.push(&[]);
@@ -169,8 +184,7 @@ impl Sender {
             wire.extend_from_slice(&(len as u16).to_be_bytes());
             wire.extend_from_slice(&out[..len]);
         }
-        self.w.write_all(&wire).await?;
-        self.w.flush().await
+        Ok(())
     }
 }
 

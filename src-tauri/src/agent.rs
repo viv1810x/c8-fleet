@@ -212,6 +212,20 @@ pub async fn agent_send(app: AppHandle, st: State<'_, AppState>, ag: State<'_, A
     Ok(())
 }
 
+/// Fire and forget, several at once: `batch` is a list of [method, params]. They leave in one piece
+/// and in this order, so a key's release cannot be held back behind its press, or overtake it.
+#[tauri::command]
+pub async fn agent_send_all(app: AppHandle, st: State<'_, AppState>, ag: State<'_, Agents>, id: String, batch: Vec<(String, Value)>) -> Result<(), String> {
+    let c = conn_for(&app, &st, &ag, &id).await?;
+    let msgs: Vec<Msg> = batch.into_iter().map(|(method, params)| Msg::Req { id: 0, method, params }).collect();
+    let r = c.tx.lock().await.send_all(&msgs).await;
+    if r.is_err() {
+        c.dead.store(true, Ordering::Relaxed);
+        return Err("AGENT:The connection to the machine was lost".into());
+    }
+    Ok(())
+}
+
 /// Saves a downloaded file into the Downloads folder (desktop). Chunks are appended in order.
 #[tauri::command]
 pub fn save_chunk(name: String, data: String, first: bool) -> Result<String, String> {

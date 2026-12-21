@@ -28,7 +28,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version
         id: v
@@ -63,7 +63,7 @@ jobs:
         shell: pwsh
         run: packaging\test-agent-windows.ps1 -Zip out\fleet-agent-windows-x64.zip -Probe fleet-agent\target\release\examples\probe.exe -Out test-out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && runner.os == 'Windows'
         with:
           name: fleet-agent-windows-test
@@ -114,7 +114,7 @@ jobs:
             cat "$f.sha256"
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: fleet-${{ matrix.name }}
           path: out/*

@@ -517,7 +517,30 @@ $('l-back').onclick = () => { clearInterval(linkTimer); show('list'); };
 // ---------- machine screen ----------
 let cur = null, mTimer = null, returnTo = null;
 const A = (method, params) => invoke('agent_call', { id: cur.id, method, params: params || null });
-const Asend = (method, params) => invoke('agent_send', { id: cur.id, method, params: params || null }).catch(() => {});
+// Everything the app sends without waiting for an answer (pointer, keys, "that picture got here") goes
+// through one queue, so it leaves strictly in the order it happened. What is sent from one event leaves
+// in one message: a key's press and its release travel together, so a slow link cannot hold the release
+// back (the machine would repeat the key until it came). While a message is on its way only the newest
+// pointer position is kept.
+const outbox = { q: [], busy: false };
+function Asend(method, params, id) {
+  id = id || (cur && cur.id); if (!id) return;
+  const q = outbox.q, last = q[q.length - 1], same = last && last.id === id && last.m === method;
+  if (same && method === 'in.move') last.p = params;
+  else if (same && method === 'screen.ack') last.p.n++;
+  else q.push({ id, m: method, p: method === 'screen.ack' ? { n: 1 } : (params || null) });
+  if (!outbox.busy) pumpOut();
+}
+async function pumpOut() {
+  outbox.busy = true;
+  await null; // let everything from the same event join in first
+  while (outbox.q.length) {
+    const id = outbox.q[0].id; let n = 0; while (n < outbox.q.length && outbox.q[n].id === id) n++;
+    const batch = outbox.q.splice(0, n).map((x) => [x.m, x.p]);
+    try { await invoke('agent_send_all', { id, batch }); } catch {}
+  }
+  outbox.busy = false;
+}
 function agentErr(e, d) {
   const s = String((e && e.message) || e || ''), n = (d || cur || {}).name || (d || cur || {}).host || 'the machine';
   if (!s.startsWith('AGENT:')) return nice(s);
@@ -730,7 +753,7 @@ function vdraw() {
 const inOverview = () => vw.mons.length > 1 && vw.view == null;
 function onFrame(buf) {
   // tell the agent this picture got here: it then sends only as many as the link carries, so they never queue up and arrive late
-  if (vw.acks && vw.d) invoke('agent_send', { id: vw.d.id, method: 'screen.ack', params: null }).catch(() => {});
+  if (vw.acks && vw.d) Asend('screen.ack', null, vw.d.id);
   const u8 = buf instanceof ArrayBuffer ? new Uint8Array(buf) : Array.isArray(buf) ? Uint8Array.from(buf) : new Uint8Array(buf.buffer || buf);
   vw.pending[u8[0]] = u8; if (!vw.busy) pump(); // newest picture of each monitor; older ones are skipped
 }
@@ -801,10 +824,12 @@ async function openViewer(d) {
 }
 async function closeViewer() {
   try { await A('screen.stop'); } catch {}
-  vw.ch = null; vw.bmp = null; $('v-text').blur();
+  vw.ch = null; vw.bmp = null; vw.acks = false; $('v-text').blur();
   openMachine(vw.d);
 }
 function sendMove(n) { vw.pm = n; vw.cx = n.x; vw.cy = n.y; if (!vw.raf) vw.raf = requestAnimationFrame(() => { vw.raf = 0; Asend('in.move', { x: vw.pm.x, y: vw.pm.y }); if (vw.bmp) vdraw(); }); }
+// a button must never overtake the pointer move before it: send a move that is still waiting first
+function Abtn(b, down) { if (vw.raf) { cancelAnimationFrame(vw.raf); vw.raf = 0; Asend('in.move', { x: vw.pm.x, y: vw.pm.y }); if (vw.bmp) vdraw(); } Asend('in.btn', { b, down }); }
 function norm(e) {
   const r = vw.canvas.getBoundingClientRect(), p = vw.rect || { x: 0, y: 0, w: r.width, h: r.height };
   return { x: Math.min(1, Math.max(0, (e.clientX - r.left - p.x) / p.w)), y: Math.min(1, Math.max(0, (e.clientY - r.top - p.y) / p.h)) };
@@ -834,13 +859,13 @@ function typeText(t) {
     if (e.pointerType === 'mouse') {
       // keep the keyboard going to the remote screen: a click must not take the focus away from the hidden text field
       e.preventDefault(); if (document.activeElement !== $('v-text')) $('v-text').focus({ preventScroll: true });
-      sendMove(n); Asend('in.btn', { b: e.button === 2 ? 273 : e.button === 1 ? 274 : 272, down: true }); return;
+      sendMove(n); Abtn(e.button === 2 ? 273 : e.button === 1 ? 274 : 272, true); return;
     }
     vw.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: Date.now(), moved: false, long: false });
     if (vw.ptrs.size === 1) {
-      sendMove(n); if (vw.drag) { Asend('in.btn', { b: 272, down: true }); vw.dragging = true; }
+      sendMove(n); if (vw.drag) { Abtn(272, true); vw.dragging = true; }
       clearTimeout(vw.lp);
-      vw.lp = setTimeout(() => { const p = [...vw.ptrs.values()][0]; if (p && !p.moved && vw.ptrs.size === 1 && !vw.drag) { p.long = true; Asend('in.btn', { b: 273, down: true }); Asend('in.btn', { b: 273, down: false }); if (navigator.vibrate) navigator.vibrate(15); } }, 550);
+      vw.lp = setTimeout(() => { const p = [...vw.ptrs.values()][0]; if (p && !p.moved && vw.ptrs.size === 1 && !vw.drag) { p.long = true; Abtn(273, true); Abtn(273, false); if (navigator.vibrate) navigator.vibrate(15); } }, 550);
     } else { clearTimeout(vw.lp); for (const p of vw.ptrs.values()) p.moved = true; }
   };
   c.onpointermove = (e) => {
@@ -854,11 +879,11 @@ function typeText(t) {
   };
   const up = (e) => {
     if (inOverview()) return;
-    if (e.pointerType === 'mouse') { Asend('in.btn', { b: e.button === 2 ? 273 : e.button === 1 ? 274 : 272, down: false }); return; }
+    if (e.pointerType === 'mouse') { Abtn(e.button === 2 ? 273 : e.button === 1 ? 274 : 272, false); return; }
     const p = vw.ptrs.get(e.pointerId); clearTimeout(vw.lp);
     if (p && vw.ptrs.size === 1) {
-      if (vw.dragging) { Asend('in.btn', { b: 272, down: false }); vw.dragging = false; }
-      else if (!p.moved && !p.long && Date.now() - p.t0 < 400 && e.type === 'pointerup') { Asend('in.btn', { b: 272, down: true }); Asend('in.btn', { b: 272, down: false }); }
+      if (vw.dragging) { Abtn(272, false); vw.dragging = false; }
+      else if (!p.moved && !p.long && Date.now() - p.t0 < 400 && e.type === 'pointerup') { Abtn(272, true); Abtn(272, false); }
     }
     vw.ptrs.delete(e.pointerId);
   };
@@ -866,13 +891,28 @@ function typeText(t) {
   c.onwheel = (e) => { e.preventDefault(); Asend('in.scroll', { dx: e.deltaX * 0.5, dy: e.deltaY * 0.5 }); };
   window.addEventListener('resize', () => { if (!$('viewer').hidden) vdraw(); });
   const t = $('v-text');
+  let composing = []; // the word a phone keyboard is putting together, as far as it has been typed on the machine
   t.addEventListener('beforeinput', (ev) => {
-    ev.preventDefault(); const it = ev.inputType;
-    if (/^insert(Text|CompositionText|ReplacementText)$/.test(it)) { if (ev.data) typeText(ev.data); }
+    const it = ev.inputType;
+    if (it === 'insertCompositionText' || it === 'insertFromComposition') {
+      // The keyboard hands over the whole word so far each time (and this cannot be refused): type only what
+      // changed since last time, taking back what it replaced. Typing the whole word again each time is how
+      // one key press turns into several characters.
+      const now = [...(ev.data || '')]; let same = 0;
+      while (same < composing.length && same < now.length && composing[same] === now[same]) same++;
+      for (let k = composing.length; k > same; k--) pressKey(SYM.bksp);
+      if (now.length > same) typeText(now.slice(same).join(''));
+      composing = it === 'insertFromComposition' ? [] : now;
+      return;
+    }
+    ev.preventDefault();
+    if (/^insert(Text|ReplacementText)$/.test(it)) { if (ev.data) typeText(ev.data); }
     else if (it === 'insertLineBreak' || it === 'insertParagraph') pressKey(SYM.enter);
     else if (it === 'deleteContentBackward') pressKey(SYM.bksp);
     else if (it === 'deleteContentForward') pressKey(SYM.del);
   });
+  // a finished word leaves the hidden box again, so the next one starts from nothing
+  t.addEventListener('compositionend', () => { composing = []; setTimeout(() => { if (!composing.length) t.value = ''; }, 0); });
   t.addEventListener('keydown', (ev) => {
     const named = KEYMAP[ev.key];
     if (named) { ev.preventDefault(); for (const [k, m] of [['ctrlKey', 'ctrl'], ['altKey', 'alt'], ['shiftKey', 'shift'], ['metaKey', 'super']]) if (ev[k]) vw.mods[m] = true; pressKey(SYM[named]); return; }
@@ -1134,7 +1174,7 @@ $('p-link').onclick = () => $('linkbtn').click();
 // ---------- trackpad (phone): a pad for the mouse, click buttons and a keyboard button ----------
 (function padInit() {
   const pad = $('v-pad'), P = new Map();
-  const press = (b, down) => Asend('in.btn', { b, down });
+  const press = Abtn;
   const buzz = () => { if (navigator.vibrate) navigator.vibrate(8); };
   const moveBy = (dx, dy) => {
     const r = vw.rect || { w: vw.canvas.clientWidth, h: vw.canvas.clientHeight };

@@ -245,17 +245,44 @@ sleep {"ms":1500}
 $text = if (Test-Path $typed) { [IO.File]::ReadAllText($typed) } else { '(no file)' }
 Check "keys sent without waiting arrive in order: '$($text -replace "`r`n", '\n')'" ($text -eq "first`r`nsecond`r`nthird")
 
+# Fleet's own phone keyboard sends Shift as a held key and the letter as its small form; and an app that
+# goes away while holding a key (here: Shift, never released) must not leave it down
+Add-Type -Namespace Fleet -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);'
+@"
+screen.start {"maxw":1280,"fps":10,"quality":70}
+in.key {"sym":65507,"down":true}
+in.key {"sym":97,"down":true}
+in.key {"sym":97,"down":false}
+in.key {"sym":65507,"down":false}
+!in.key {"sym":65505,"down":true}
+!in.key {"sym":97,"down":true}
+!in.key {"sym":97,"down":false}
+!in.key {"sym":65505,"down":false}
+!in.key {"sym":98,"down":true}
+!in.key {"sym":98,"down":false}
+!in.key {"sym":65505,"down":true}
+!in.key {"sym":49,"down":true}
+!in.key {"sym":49,"down":false}
+sleep {"ms":1200}
+"@ | Set-Content $req
+& $Probe 127.0.0.1 "@$req" 2>&1 | Out-Null
+Start-Sleep -Milliseconds 500
+$text = if (Test-Path $typed) { [IO.File]::ReadAllText($typed) } else { '(no file)' }
+Check "Shift from the phone keyboard gives capitals and upper signs: '$text'" ($text -eq 'Ab!')
+$shift = [Fleet.Keys]::GetAsyncKeyState(0x10) -band 0x8000
+Check 'a key the app left held is let go when it disconnects' ($shift -eq 0)
+
 # ---------------------------------------------------------------- speed
 Write-Host "`nSpeed"
 # the pointer moves all the time, so every picture differs from the one before
-$moves = (0..49 | ForEach-Object { "in.move {`"x`":$([math]::Round(0.3 + $_ * 0.008, 4)),`"y`":0.6}`nsleep {`"ms`":40}" }) -join "`n"
+$moves = (0..69 | ForEach-Object { "in.move {`"x`":$([math]::Round(0.3 + $_ * 0.008, 4)),`"y`":0.6}`nsleep {`"ms`":40}" }) -join "`n"
 "screen.start {`"maxw`":1280,`"fps`":30,`"quality`":55,`"ack`":true}`nscreen.view {`"mon`":0,`"maxw`":1280,`"fps`":30,`"quality`":55}`n$moves`nscreen.stop" | Set-Content $req
 # 1. an app that asked to confirm pictures and then does not: the agent must hold back, not pile pictures up
 $a = @(& $Probe 127.0.0.1 "@$req" 2>&1 | ForEach-Object { "$_" })
 $held = @($a | Where-Object { $_ -like 'frame *' }).Count
 $r = Answer $a 'screen.start'
 Check "the agent says it paces pictures: acks=$($r.value.acks)" ($r.ok -and $r.value.acks -eq $true)
-Check "unconfirmed pictures are held back: $held sent in 2.5 s of pointer movement" ($held -ge 1 -and $held -le 3)
+Check "unconfirmed pictures are held back: $held sent in 3 s of pointer movement" ($held -ge 1 -and $held -le 3)
 # 2. the same with every picture confirmed, as the app does
 $env:FLEET_ACK = '1'
 $a = @(& $Probe 127.0.0.1 "@$req" 2>&1 | ForEach-Object { "$_" })
@@ -284,6 +311,10 @@ if (-not $gone) { New-Item "$typed.stop" -ItemType File -Force | Out-Null; Start
 $log = "$env:APPDATA\fleet-agent\agent.log"
 if (Test-Path $log) { Copy-Item $log $Out; Write-Host "`nThe agent's log:"; Get-Content $log | ForEach-Object { Write-Host "    $_" } }
 Check 'the background agent keeps a log' (Test-Path $log)
+$fast = @(Get-Content $log -ErrorAction SilentlyContinue | Where-Object { $_ -like 'screen 0:*fast reading*' })
+if ($bench | Where-Object { $_ -like 'Fast reading*pictures*' }) {
+    Check "the background agent reads the screen the fast way: $($fast | Select-Object -Last 1)" ($fast.Count -ge 1)
+}
 
 # ---------------------------------------------------------------- remove
 Write-Host "`nRemoving"

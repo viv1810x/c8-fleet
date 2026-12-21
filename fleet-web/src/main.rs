@@ -512,6 +512,19 @@ async fn call(app: &Arc<App>, ws: u64, out: &mpsc::UnboundedSender<Message>, cmd
             }
             Ok(Value::Null)
         }
+        "agent_send_all" => {
+            let c = conn_for(app, &s(a, "id")).await?;
+            let msgs: Vec<Msg> = a["batch"]
+                .as_array()
+                .map(|b| b.iter().map(|x| Msg::Req { id: 0, method: x[0].as_str().unwrap_or("").to_string(), params: x[1].clone() }).collect())
+                .unwrap_or_default();
+            let r = c.tx.lock().await.send_all(&msgs).await;
+            if r.is_err() {
+                c.dead.store(true, Ordering::Relaxed);
+                return Err("AGENT:The connection to the machine was lost".into());
+            }
+            Ok(Value::Null)
+        }
         "agent_route" => Ok(json!(match app.conns.lock().unwrap().get(&s(a, "id")) {
             Some(c) if !c.dead.load(Ordering::Relaxed) => c.route,
             _ => "",

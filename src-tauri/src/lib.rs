@@ -422,7 +422,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::save_chunk, agent::agent_route, agent::agent_ping, check_port, wake, open_url,
+            list_devices, save_device, delete_device, forget_host_key, agent::agent_call, agent::agent_sink, agent::agent_close, agent::agent_send, agent::agent_send_all, agent::save_chunk, agent::agent_route, agent::agent_ping, check_port, wake, open_url,
             ssh_open, ssh_input, ssh_resize, ssh_close,
             link::is_desktop, link::pairing_info, link::new_code, link::forget_phone, link::send_to_phone,
             link::this_computer, link::pair_with, share::phone_sessions, share::phone_send, share::phone_link_run, share::phone_link_stop, share::phone_sync_devices, share::phone_link_up, link::desktop_link, link::unpair_desktop, link::inbox_poll, link::desktop_devices

@@ -20,8 +20,8 @@ enum Ctl {
     /// Pass pictures on from now on (or stop). `acks`: the app confirms every picture it gets.
     /// `first`: pictures to start with.
     Frames { from: Option<broadcast::Receiver<Arc<screen::Frame>>>, acks: bool, first: Vec<Arc<screen::Frame>> },
-    /// The app got a picture.
-    Ack,
+    /// The app got this many pictures.
+    Ack(u32),
 }
 
 /// How many pictures may be on their way to an app that confirms them. Two keeps the link busy
@@ -50,8 +50,8 @@ impl Pace {
         }
     }
 
-    fn confirmed(&mut self) {
-        self.flying = self.flying.saturating_sub(1);
+    fn confirmed(&mut self, n: u32) {
+        self.flying = self.flying.saturating_sub(n);
         self.moved = Some(Instant::now());
     }
 
@@ -81,6 +81,8 @@ struct Conn {
     run: Mutex<Option<Arc<screen::Run>>>,
     /// Mouse and keyboard requests, applied one after the other in the order they came.
     input: mpsc::UnboundedSender<(u32, String, Value)>,
+    /// Keys (true) and mouse buttons (false) the app is holding down right now.
+    held: std::sync::Mutex<Vec<(bool, i32)>>,
     /// Forwarded TCP connections (SSH from the app): channel number -> bytes to write to the local socket.
     chans: std::sync::Mutex<HashMap<u32, mpsc::UnboundedSender<Vec<u8>>>>,
     next_ch: AtomicU32,
@@ -107,7 +109,7 @@ pub async fn serve(key: Key) -> std::io::Result<()> {
 async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
     let (ctl_tx, mut ctl_rx) = mpsc::unbounded_channel::<Ctl>();
     let (input_tx, mut input_rx) = mpsc::unbounded_channel::<(u32, String, Value)>();
-    let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), input: input_tx, chans: Default::default(), next_ch: AtomicU32::new(1) });
+    let conn = Arc::new(Conn { ctl: ctl_tx, run: Mutex::new(None), input: input_tx, held: Default::default(), chans: Default::default(), next_ch: AtomicU32::new(1) });
 
     let writer = tokio::spawn(async move {
         let mut frames: Option<broadcast::Receiver<Arc<screen::Frame>>> = None;
@@ -135,7 +137,7 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
                         frames = from;
                         pace = Pace { acks, held: first, ..Default::default() };
                     }
-                    Some(Ctl::Ack) => pace.confirmed(),
+                    Some(Ctl::Ack(n)) => pace.confirmed(n),
                 },
                 r = next_frame => match r {
                     Some(Ok(fr)) => {
@@ -208,7 +210,7 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
         }
         if let Msg::Req { id, method, params } = m {
             if method == "screen.ack" {
-                let _ = conn.ctl.send(Ctl::Ack);
+                let _ = conn.ctl.send(Ctl::Ack(params["n"].as_u64().unwrap_or(1) as u32));
                 continue;
             }
             if method.starts_with("in.") {
@@ -225,11 +227,37 @@ async fn handle(mut tx: fleet_proto::Sender, mut rx: fleet_proto::Receiver) {
         }
     }
     conn.chans.lock().unwrap().clear();
+    input.abort();
     if let Some(run) = conn.run.lock().await.take() {
+        let_go(&conn, &run).await;
         screen::release(&run).await;
     }
     writer.abort();
-    input.abort();
+}
+
+/// Releases whatever the app left pressed. An app that goes away between a press and its release
+/// (the link dropped, the phone slept) must not leave a key down: the desktop would repeat it.
+async fn let_go(conn: &Conn, run: &screen::Run) {
+    let held: Vec<(bool, i32)> = std::mem::take(&mut *conn.held.lock().unwrap());
+    for (key, code) in held {
+        match key {
+            true => run.key(code, false).await,
+            false => run.button(code, false).await,
+        }
+    }
+}
+
+/// Shift, Ctrl, Alt, Super and their relatives (X11 keysyms): the keys that are held while others are pressed.
+fn is_modifier(sym: i32) -> bool {
+    matches!(sym, 0xffe1..=0xffee | 0xff7e | 0xfe03)
+}
+
+fn note_held(conn: &Conn, key: bool, code: i32, down: bool) {
+    let mut h = conn.held.lock().unwrap();
+    h.retain(|x| *x != (key, code));
+    if down {
+        h.push((key, code));
+    }
 }
 
 fn screen_info(r: &screen::Run) -> Value {
@@ -297,6 +325,7 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
         "screen.stop" => {
             if let Some(run) = conn.run.lock().await.take() {
                 let _ = conn.ctl.send(Ctl::Frames { from: None, acks: false, first: Vec::new() });
+                let_go(conn, &run).await;
                 screen::release(&run).await;
             }
             Ok(json!(true))
@@ -305,9 +334,26 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
             let run = conn.run.lock().await.clone().ok_or("Start the screen first")?;
             match m {
                 "in.move" => run.pointer_to(p["x"].as_f64().unwrap_or(0.0), p["y"].as_f64().unwrap_or(0.0)).await,
-                "in.btn" => run.button(p["b"].as_i64().unwrap_or(272) as i32, p["down"].as_bool().unwrap_or(true)).await,
+                "in.btn" => {
+                    let (b, down) = (p["b"].as_i64().unwrap_or(272) as i32, p["down"].as_bool().unwrap_or(true));
+                    note_held(conn, false, b, down);
+                    run.button(b, down).await
+                }
                 "in.scroll" => run.scroll(p["dx"].as_f64().unwrap_or(0.0), p["dy"].as_f64().unwrap_or(0.0)).await,
-                "in.key" => run.key(p["sym"].as_i64().unwrap_or(0) as i32, p["down"].as_bool().unwrap_or(true)).await,
+                "in.key" => {
+                    let (sym, down) = (p["sym"].as_i64().unwrap_or(0) as i32, p["down"].as_bool().unwrap_or(true));
+                    if is_modifier(sym) {
+                        note_held(conn, true, sym, down);
+                        run.key(sym, down).await
+                    } else if down {
+                        // The app holds only Shift, Ctrl, Alt and Super; every other key it taps. So
+                        // press and release in one go, and do not depend on the app's own "released"
+                        // getting here in time: a key left down is repeated by the desktop until its
+                        // release comes, and on a slow link one press became a row of characters.
+                        run.key(sym, true).await;
+                        run.key(sym, false).await
+                    }
+                }
                 "in.text" => {
                     for ch in p["text"].as_str().unwrap_or("").chars() {
                         let sym: i32 = match ch {
@@ -417,11 +463,21 @@ mod tests {
         assert!(p.ready(t).is_empty());
         p.hold(pic(0, 4));
         assert!(p.ready(t + Duration::from_secs(1)).is_empty());
-        p.confirmed();
+        p.confirmed(1);
         let out = p.ready(Instant::now());
         assert_eq!(out.iter().map(|f| f.jpeg[0]).collect::<Vec<_>>(), vec![4]);
         p.hold(pic(0, 5));
         assert!(p.ready(Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn only_the_holding_keys_count_as_modifiers() {
+        for sym in [0xffe1, 0xffe2, 0xffe3, 0xffe4, 0xffe9, 0xffea, 0xffeb, 0xffec, 0xffe7, 0xffe8, 0xff7e] {
+            assert!(is_modifier(sym), "{sym:#x}");
+        }
+        for sym in [0x61, 0x20, 0xff0d, 0xff08, 0xff1b, 0xff51, 0xffff, 0xffbe, 0x0100_00e9] {
+            assert!(!is_modifier(sym), "{sym:#x}");
+        }
     }
 
     #[test]

@@ -143,8 +143,10 @@ pub fn get(c: &Cfg, p: &Value) -> R {
     let n = model.layers.len();
     let size = |k: &str| p[k].as_u64().unwrap_or(640).clamp(160, 1280) as usize;
     let color = p["color"].as_array().filter(|a| a.len() == 3).map(|a| [a[0].as_u64().unwrap_or(80) as u8, a[1].as_u64().unwrap_or(140) as u8, a[2].as_u64().unwrap_or(255) as u8]).unwrap_or([80, 140, 255]);
-    let top = p["top"].as_bool() == Some(true);
-    let jpeg = render::jpeg(&model, layer, frac, size("w"), size("h"), top, color, &mut cache.lock().unwrap())?;
+    // from where: straight down, or turned, tilted, brought closer and moved as the app asks (the usual view if it does not)
+    let num = |k: &str, usual: f32| p[k].as_f64().map(|v| v as f32).unwrap_or(usual);
+    let cam = render::Cam { top: p["top"].as_bool() == Some(true), turn: num("turn", 45.0), tilt: num("tilt", 30.0), zoom: num("zoom", 1.0), dx: num("dx", 0.0), dy: num("dy", 0.0), ball: p["orbit"].as_bool() == Some(true) };
+    let jpeg = render::jpeg(&model, layer, frac, size("w"), size("h"), cam, color, &mut cache.lock().unwrap())?;
     let shown = layer.min(n.saturating_sub(1));
     Ok(json!({"state": "ready", "mime": "image/jpeg", "data": B64.encode(jpeg), "layer": (layer + 1).min(n), "layers": n, "z": model.layers[shown].z, "height": model.top, "simplified": model.simplified}))
 }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# End-to-end check of Fleet's own screens (the lists, search, order, pinning, Settings, the lock, backups,
+# End-to-end check of Fleet's own screens (the lists, search, order, pinning, Settings, away from home, the lock, backups,
 # and the two-pane window of a computer), without touching this desktop:
 #   the real Fleet page in headless Chrome -> Fleet Web -> a Fleet Agent built with the pretend screen.
 # test-app-ui.py taps and types what a person would, first sized like a phone, then like a computer's window.
@@ -29,7 +29,8 @@ V2=$(grep -o 'version: *"[^"]*"' "$ROOT/dist/config.js" | grep -o '[0-9][0-9.]*'
 cargo build --manifest-path "$ROOT/fleet-agent/Cargo.toml" --features fake-screen --target-dir "$ROOT/fleet-agent/target/fake-screen" 2>&1 | tail -1
 cargo build --release --manifest-path "$ROOT/fleet-web/Cargo.toml" 2>&1 | tail -1
 
-XDG_CONFIG_HOME="$E/cfg" FLEET_AGENT_PORT=$AGENT_PORT FLEET_FAKE_LOG="$E/input.log" \
+# (the test agent is told its Tailscale address, so "Away from home" has one to find whatever this computer runs)
+XDG_CONFIG_HOME="$E/cfg" FLEET_AGENT_PORT=$AGENT_PORT FLEET_FAKE_LOG="$E/input.log" FLEET_TAILSCALE_IP=100.101.102.103 \
   "$ROOT/fleet-agent/target/fake-screen/debug/fleet-agent" run 2>"$E/agent.log" &
 AG=$!
 for _ in $(seq 50); do [ -s "$E/cfg/fleet-agent/key" ] && break; sleep 0.1; done

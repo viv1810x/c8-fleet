@@ -288,6 +288,9 @@ async fn call(method: &str, p: &Value, conn: &Arc<Conn>) -> Result<Value, String
     match method {
         "tcp.open" => tcp_open(p, conn).await,
         "hello" => Ok(json!({"name": sys::hostname(), "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id()})),
+        // this machine's Tailscale address ("" if Tailscale is not running), so the app can set up
+        // "away from home" by asking, without a new code being scanned
+        "tailscale" => Ok(json!({"ip": tokio::task::spawn_blocking(crate::qr::tailscale_ip).await.ok().flatten().unwrap_or_default()})),
         "stats" => sys::stats().await,
         "procs" => sys::procs().await,
         "proc.kill" => sys::kill(p),

@@ -9,8 +9,10 @@ function chooseTint(d) {
 }
 
 // ---------- the settings screen ----------
+let setPage = '';
 function openSettings(keepScroll) {
-  const b = $('set-body'), at = keepScroll ? b.scrollTop : 0; b.textContent = '';
+  const b = $('set-body'), at = keepScroll && !setPage ? b.scrollTop : 0; b.textContent = '';
+  setPage = ''; document.querySelector('#settings header h2').textContent = 'Settings';
   const sec = (t) => { const h = document.createElement('div'); h.className = 'set-h'; h.textContent = t; b.appendChild(h); const c = document.createElement('div'); c.className = 'set-c'; b.appendChild(c); return c; };
   // a row of choices; `get` and `set` read and keep the value
   const seg = (c, label, opts, get, set, small) => {
@@ -50,6 +52,11 @@ function openSettings(keepScroll) {
     look(th, 'Spacing', 'density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], 'lookDensity');
     opt(th, 'Movement', 'motion', [['auto', 'On'], ['off', 'Off']], 'Off stops the small animations when screens and panels open.', applyLook);
   };
+
+  // ---- reaching machines from anywhere ----
+  const aw = sec('Away from home');
+  const [ready, of] = awayCount();
+  link(aw, 'Set up Tailscale', !of ? '' : ready === of ? 'All ' + of + ' ready' : ready + ' of ' + of + ' ready', openAway).id = 'set-away';
 
   // ---- the lists ----
   const li = sec('Lists');
@@ -110,7 +117,68 @@ function openSettings(keepScroll) {
 }
 $('setbtn').innerHTML = ico('gear');
 $('setbtn').onclick = () => openSettings();
-$('s-back').onclick = () => show('list');
+$('s-back').onclick = () => (setPage ? openSettings() : show('list'));
+
+// ---------- away from home ----------
+// Fleet reaches a machine at its home address first and at its Tailscale address when that fails. This page says
+// how to get there, and asks each paired computer for its Tailscale address so that no code has to be scanned again.
+const TS_GET = 'https://tailscale.com/download';
+const hasTs = (d) => !!(d.tsHost && d.tsHost.trim() && d.tsHost.trim() !== d.host.trim());
+const awayCount = () => { const m = devices.filter((d) => !isPrinter(d)); return [m.filter(hasTs).length, m.length]; };
+const AWAY = {
+  ready: ['Ready', 'ok'], found: ['Ready, address found', 'ok'], none: ['Not set up yet', ''], asking: ['Asking…', ''],
+  off: ['Tailscale is not running on it', 'warn'], old: ['Update Fleet Agent on it to 2.0, or run fleet-qr on it again and scan the code', 'warn'],
+  quiet: ['Did not answer. Try again at home, with it switched on', 'warn'], ssh: ['No Fleet Agent on it: type its Tailscale address under Edit, More options', ''],
+};
+let awayState = {};
+function openAway(keep) {
+  const b = $('set-body'), at = keep ? b.scrollTop : 0; b.textContent = ''; setPage = 'away';
+  document.querySelector('#settings header h2').textContent = 'Away from home';
+  const here = WEB ? 'the computer that runs Fleet Web' : isMobile() ? 'this phone' : 'this computer';
+  const add = (html) => { b.insertAdjacentHTML('beforeend', html); return b.lastElementChild; };
+  if (isWide()) { const back = add('<button class="set-link away-back"><span>‹ All settings</span></button>'); back.onclick = () => openSettings(); }
+  add('<p class="away-p">At home, Fleet talks straight to your machines. Away from home it reaches them over <b>Tailscale</b>, a private network between your own devices that is free for personal use. Nothing passes through a server of Fleet’s: there is none.</p>');
+  add('<div class="set-h">Set it up, once</div>');
+  const c = add('<div class="set-c"></div>');
+  const step = (n, title, text) => { c.insertAdjacentHTML('beforeend', '<div class="step"><i>' + n + '</i><div><b></b><p></p></div></div>'); const s = c.lastElementChild; s.querySelector('b').textContent = title; s.querySelector('p').textContent = text; return s.lastElementChild; };
+  const btn = (to, label, fn, cls) => { const x = document.createElement('button'); x.className = 'btn small' + (cls ? ' ' + cls : ''); x.textContent = label; x.onclick = fn; to.appendChild(x); return x; };
+  btn(step(1, 'Get Tailscale on ' + here, 'Install it, open it and sign in. Any of the sign-in choices works; just use the same one everywhere.'), 'Get Tailscale', () => invoke('open_url', { url: TS_GET }).catch(() => toast('Visit ' + TS_GET, 8000, '')), 'pri').id = 'away-get';
+  step(2, 'Get Tailscale on each computer', 'On every machine you want to reach: install it from tailscale.com/download and sign in with the same account. For a server without a desktop, that page gives one command to run.');
+  btn(step(3, 'Let Fleet find the addresses', 'At home, with your machines switched on: Fleet asks each one for its Tailscale address and remembers it. Nothing else is needed.'), 'Check my machines', awayCheck, 'pri').id = 'away-check';
+  step(4, 'When you are out', 'Switch Tailscale on, on ' + here + '. Fleet uses it by itself, and a machine reached that way says “via Tailscale”.');
+  const m = devices.filter((d) => !isPrinter(d));
+  if (m.length) {
+    add('<div class="set-h">Your machines</div>');
+    const l = add('<div class="set-c" id="away-list"></div>');
+    for (const d of m) {
+      const [text, cls] = AWAY[awayState[d.id] || (hasTs(d) ? 'ready' : d.agentKey ? 'none' : 'ssh')];
+      l.insertAdjacentHTML('beforeend', '<div class="away-m"><span></span><small class="' + cls + '"></small></div>');
+      l.lastElementChild.firstChild.textContent = d.name || d.host; l.lastElementChild.lastChild.textContent = text;
+    }
+  }
+  if (devices.some(isPrinter)) add('<p class="away-p" style="margin-top:14px">Printers need no Tailscale of their own. Away from home, Fleet reaches a printer through one of your computers at home; which one is under the printer’s Edit.</p>');
+  add('<div class="set-foot">Tailscale is a product of Tailscale Inc. Fleet is an independent app<br>and is not made or endorsed by them.</div>');
+  show('settings'); b.scrollTop = at;
+}
+async function awayCheck() {
+  const m = devices.filter((d) => !isPrinter(d) && d.agentKey);
+  if (!m.length) return toast('Add a computer that runs Fleet Agent first.', 4000, '');
+  awayState = {}; for (const d of m) awayState[d.id] = 'asking';
+  openAway(true);
+  let found = 0;
+  await Promise.all(m.map(async (d) => {
+    try {
+      const r = await invoke('agent_call', { id: d.id, method: 'tailscale', params: null });
+      const ip = r && typeof r.ip === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(r.ip) ? r.ip : '';
+      if (ip && ip !== (d.tsHost || '').trim() && ip !== d.host.trim()) { await invoke('save_device', { device: { ...d, tsHost: ip } }); found++; awayState[d.id] = 'found'; }
+      else awayState[d.id] = ip || hasTs(d) ? 'ready' : 'off';
+    } catch (e) { awayState[d.id] = hasTs(d) ? 'ready' : /unknown request/i.test(String((e && e.message) || e)) ? 'old' : 'quiet'; }
+  }));
+  if (found) await load();
+  if (setPage === 'away' && screenNow === 'settings') openAway(true);
+  const [ready, of] = awayCount();
+  toast(ready === of ? 'All your machines are ready for away from home.' : ready + ' of ' + of + ' machines are ready. The list says what the others need.', 5000, '');
+}
 
 // ---------- the lock ----------
 // A PIN that is asked for when Fleet opens and when it comes back from the background. Only a salted hash of

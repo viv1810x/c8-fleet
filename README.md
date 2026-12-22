@@ -28,6 +28,10 @@ play, pause and skip its music, change its volume and make it ring.
 - **Backups.** Save your list of machines to a file, with or without passwords and keys, and add it on another
   device.
 - **More printers.** Bambu Lab printers in their local network mode and Creality printers with their own software.
+- **The model from all sides.** Open a print's or a file's model large and turn it, tilt it, bring it closer and
+  move it. A file you are looking at can be printed from there. Several files can be sent to a printer in one go.
+- **Away from home, set up for you.** *Settings → Away from home* takes you through Tailscale in four steps and
+  asks your computers for their Tailscale addresses, so no code has to be scanned again.
 
 ## How it fits together
 
@@ -60,9 +64,9 @@ The **Printers** tab lists your 3D printers. For each one:
 | Area | What you can do |
 | --- | --- |
 | The print | Progress, layer, time so far and time left, temperatures. Pause, go on, cancel |
-| The model | The print drawn from its G-code, up to the layer being printed, in 3D or seen from above. Any file on the printer can be looked at before printing it |
+| The model | The print drawn from its G-code, up to the layer being printed, in 3D or seen from above. Any file on the printer can be looked at before printing it, and printed from its picture. Opened large, the model can be turned, tilted, brought closer and moved, with a finger or the mouse |
 | Camera | The printer's own camera, a camera address you enter, or a USB camera plugged into a Linux computer that runs Fleet Agent |
-| Files | The printer's storage: browse it, send a file from this phone or computer (and print it at once if you like), start a stored file, delete |
+| Files | The printer's storage: browse it, send one file or several at once from this phone or computer (one file can be printed at once if you like), start a stored file, delete |
 
 **Adding a printer.** Open the Printers tab and tap *Find my printer*. Fleet looks on your network and lists what it
 finds; one tap adds it. A key is only asked for where the printer wants one, and Fleet says where to find it (on a
@@ -208,8 +212,18 @@ Machines live in two tabs, **Computers** and **Servers**. `fleet-qr` picks the r
 At home Fleet connects directly over your own network. To reach your machines from anywhere, use
 [Tailscale](https://tailscale.com) (a free private network between your devices):
 
-1. Install Tailscale on the machine and on your phone (or wherever you use Fleet), and sign in on both.
-2. Run `fleet-qr` on the machine again and scan the new code. It now carries the Tailscale address.
+1. Install Tailscale on your phone (or wherever you use Fleet) from <https://tailscale.com/download>, open it and
+   sign in.
+2. Install Tailscale on every machine you want to reach and sign in with the same account. For a server without a
+   desktop, the download page gives one command to run.
+3. In Fleet, open *Settings → Away from home* and tap *Check my machines*, at home, with the machines switched on.
+   Fleet asks each computer that runs Fleet Agent 2.0 or newer for its Tailscale address and remembers it. (With an
+   older agent, run `fleet-qr` on the machine again and scan the new code; it carries the address. For a machine
+   without Fleet Agent, type its Tailscale address under *Edit → More options*.)
+4. When you are out, switch Tailscale on, on your phone.
+
+The page lists your machines and says which are ready and what the others need. Printers need no Tailscale of their
+own: away from home Fleet reaches a printer through one of your computers at home.
 
 Fleet tries the home address first and falls back to the Tailscale address by itself, so one entry works at home and
 away. A machine reached that way shows "via Tailscale". Fleet has no relay or cloud service of its own: if a

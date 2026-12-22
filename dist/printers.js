@@ -17,6 +17,8 @@ const pStartNote = (d) => (d.printer === 'bambu' ? ' With a filament changer, Fl
 const pKeyWhere = (d) => (d.printer === 'prusalink' ? 'It is shown on the printer’s screen under Settings, Network, PrusaLink.' : d.printer === 'bambu' ? 'It is shown on the printer’s screen: Settings, then the network (or LAN Only Mode) page.' : '');
 const pstat = {}, proute = {};
 let pgen = 0;
+// closes the large view of a model, while one is open
+let pvClose = null;
 const isPrinter = (d) => !!d && d.group === 'printer';
 const pcfg = (d) => ({ printer: d.printer, host: d.host, printerPort: d.printerPort || 0, printerKey: d.printerKey || '', printerId: d.printerId || '', cam: d.cam || '' });
 const pLocal = (cfg, method, params) => invoke('printer_call', { cfg, method, params: params || {} });
@@ -332,8 +334,17 @@ function openPrinter(d) {
 
   // ---- the model, drawn up to where the print is ----
   const mc = card('Model'); let mode = store.get('fleetPView') === 'top' ? 'top' : '3d', preview = null, lastAsk = '';
-  mc.body.innerHTML = '<div class="pv"><img alt="" hidden><div class="pv-msg">…</div></div><div class="pv-foot"><span class="pv-cap"></span><div class="seg"><button data-m="3d">3D</button><button data-m="top">Layer</button></div></div>';
-  const mimg = mc.body.querySelector('img'), mmsg = mc.body.querySelector('.pv-msg'), mcap = mc.body.querySelector('.pv-cap');
+  // from where the model is looked at: turned, tilted, brought closer, moved. `large`: the view that fills the window.
+  const USUAL = { turn: 45, tilt: 30, zoom: 1, dx: 0, dy: 0 };
+  let cam = { ...USUAL }, large = false, moving = false;
+  const usual = () => cam.turn === 45 && cam.tilt === 30 && cam.zoom === 1 && !cam.dx && !cam.dy;
+  mc.body.innerHTML = '<div class="pv"><img alt="" hidden draggable="false"><div class="pv-msg">…</div><button class="pv-big" hidden aria-label="Larger, to look at it from all sides">' + ico('expand') + '</button></div>' +
+    '<div class="pv-foot"><span class="pv-cap"></span><div class="seg"><button data-m="3d">3D</button><button data-m="top">Layer</button></div></div>' +
+    '<div class="pv-acts"><button class="btn small pv-reset" hidden>Reset the view</button><button class="btn small pri pv-print" hidden>Print this file</button></div>' +
+    '<div class="pv-hint" hidden></div>';
+  const pv = mc.body.querySelector('.pv'), mimg = mc.body.querySelector('img'), mmsg = mc.body.querySelector('.pv-msg'), mcap = mc.body.querySelector('.pv-cap');
+  const bigB = mc.body.querySelector('.pv-big'), resetB = mc.body.querySelector('.pv-reset'), printB = mc.body.querySelector('.pv-print'), hint = mc.body.querySelector('.pv-hint');
+  hint.textContent = isMobile() ? 'One finger turns it. Two fingers bring it closer and move it. Tap twice to start over.' : 'Drag to turn it, scroll to come closer, drag with the right button (or Shift) to move it.';
   let mBusy = false, mAgain = false;
   async function modelNow() { // one at a time; asked for again meanwhile, it goes round once more
     if (mBusy) { mAgain = true; return 400; }
@@ -344,7 +355,7 @@ function openPrinter(d) {
   const setMode = (m, first) => { mode = m; store.set('fleetPView', m); for (const b of mc.body.querySelectorAll('.seg button')) b.classList.toggle('on', b.dataset.m === m); lastAsk = ''; if (!first) modelNow(); };
   for (const b of mc.body.querySelectorAll('.seg button')) b.onclick = () => setMode(b.dataset.m);
   setMode(mode, true);
-  const say = (t) => { mmsg.textContent = t; mmsg.hidden = !t; if (t) { mimg.hidden = true; mcap.textContent = ''; } };
+  const say = (t) => { mmsg.textContent = t; mmsg.hidden = !t; if (t) { mimg.hidden = true; mcap.textContent = ''; bigB.hidden = true; } };
   const accent = () => { const m = /^#?([0-9a-f]{6})$/i.exec(getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()); const n = m ? parseInt(m[1], 16) : 0x4f8cff; return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
   async function modelTick() {
     if (document.hidden || secs.print.hidden) return 800;
@@ -353,8 +364,12 @@ function openPrinter(d) {
     const shows = pBusy(st) || ['finished', 'cancelled', 'error'].includes(st.state);
     const file = preview ? preview.p : shows ? st.path : '';
     if (!file) { say(st.caps && st.caps.view === false ? 'Resin printers cure a whole layer at once, so there is no path to draw. The layer count above shows how far the print is.' : 'The model appears here while a print is running. To look at a file before printing it, tap it under Files.'); lastAsk = ''; return 2500; }
-    const w = Math.max(240, Math.min(1000, Math.round(mimg.parentElement.clientWidth * Math.min(2, window.devicePixelRatio || 1))));
-    const p = { file, w, h: w, top: mode === 'top', color: accent() };
+    // (while it is being moved the pictures are small, so that they keep up; the sharp one follows)
+    const k = Math.min(2, window.devicePixelRatio || 1) * (moving ? 0.5 : 1), px = (n) => Math.max(moving ? 160 : 240, Math.min(1000, Math.round(n * k)));
+    const w = px(pv.clientWidth), h = large ? px(pv.clientHeight) : w;
+    const p = { file, w, h, top: mode === 'top', color: accent() };
+    if (large || !usual()) Object.assign(p, mode === 'top' ? { zoom: cam.zoom, dx: cam.dx, dy: cam.dy } : { turn: Math.round(cam.turn * 10) / 10, tilt: Math.round(cam.tilt * 10) / 10, zoom: cam.zoom, dx: cam.dx, dy: cam.dy, orbit: true });
+    printB.hidden = !(preview && preview.k !== false); printB.disabled = pBusy(st); printB.textContent = pBusy(st) ? 'The printer is busy' : 'Print this file';
     if (preview || st.state === 'finished') p.whole = true;
     else if (st.filePos) p.pos = st.filePos;
     else if (st.layer) p.layer = st.layer;
@@ -365,13 +380,74 @@ function openPrinter(d) {
     if (!alive()) return;
     if (r.state === 'loading') { if (mimg.hidden) say('Reading the model… ' + (r.pct || 0) + '%'); return 500; }
     if (r.state !== 'ready') { say(r.why || 'There is no model to draw for this file.'); lastAsk = ''; return 6000; }
-    mimg.src = 'data:image/jpeg;base64,' + r.data; mimg.dataset.view = p.top ? 'top' : '3d'; mimg.hidden = false; mmsg.hidden = true; lastAsk = sig;
+    mimg.src = 'data:image/jpeg;base64,' + r.data; mimg.dataset.view = p.top ? 'top' : '3d'; mimg.dataset.cam = [p.turn === undefined ? 45 : p.turn, p.tilt === undefined ? 30 : p.tilt, +(p.zoom || 1).toFixed(2)].join(' ');
+    mimg.hidden = false; mmsg.hidden = true; lastAsk = sig; bigB.hidden = large;
     mcap.textContent = (preview ? preview.n + ' · ' + r.layers + ' layers · ' + (r.height || 0).toFixed(1) + ' mm tall' : 'Layer ' + r.layer + ' of ' + r.layers + ' · ' + (r.z || 0).toFixed(2) + ' mm') + (r.simplified ? ' · simplified' : '');
     mc.el.querySelector('h3 span').textContent = preview ? 'Preview' : 'Model';
     return pBusy(st) && !preview ? 2500 : 4000;
   }
-  const back = document.createElement('button'); back.textContent = 'Back to the print'; back.hidden = true; back.onclick = () => { preview = null; back.hidden = true; lastAsk = ''; say('…'); modelNow(); }; mc.el.querySelector('h3').appendChild(back);
+  const back = document.createElement('button'); back.textContent = 'Back to the print'; back.hidden = true; back.onclick = () => { preview = null; back.hidden = true; printB.hidden = true; lastAsk = ''; say('…'); modelNow(); }; mc.el.querySelector('h3').appendChild(back);
   const showPreview = (it) => { preview = it; back.hidden = false; lastAsk = ''; say('Reading the model…'); showSec('print'); mc.el.scrollIntoView({ block: 'nearest' }); modelNow(); };
+  // starting a file that is on the printer: asked once more, from the list of files and from the model's picture alike
+  const startStored = (it) => sheet('Print ' + it.n + '?', [['Start printing', async () => {
+    try { await PR(d, 'start', { path: it.p }); toast('Starting ' + it.n, 3500, ''); if (preview) back.onclick(); setLarge(false); showSec('print'); tick(); } catch (e) { toast(perr(e, d), 8000); }
+  }, '', 'play']], 'Check that the bed is clear and the printer is ready.' + pStartNote(d));
+  printB.onclick = () => { if (preview) startStored(preview); };
+
+  // ---- looking at it from all sides ----
+  // The large view fills the window; there one finger (or the mouse) turns the model, two fingers or the wheel
+  // bring it closer, and it can be moved. With a mouse it can be turned in its small picture as well.
+  const closeB = document.createElement('button'); closeB.textContent = 'Close'; closeB.hidden = true; closeB.className = 'pv-close'; mc.el.querySelector('h3').appendChild(closeB);
+  const spot = document.createComment('the model');
+  function setLarge(on) {
+    if (on === large) return;
+    large = on;
+    if (on) { mc.el.replaceWith(spot); document.body.appendChild(mc.el); pvClose = () => setLarge(false); }
+    else { if (spot.parentNode) spot.replaceWith(mc.el); else mc.el.remove(); pvClose = null; pts.clear(); moving = false; }
+    mc.el.classList.toggle('large', on); closeB.hidden = !on; hint.hidden = !on; bigB.hidden = on || mimg.hidden; lastAsk = ''; modelNow();
+  }
+  closeB.onclick = () => setLarge(false);
+  bigB.onclick = (e) => { e.stopPropagation(); setLarge(true); };
+  const pts = new Map(); let grip = null, wheelT = 0, tapAt = 0;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const two = () => { const [a, b] = [...pts.values()]; return { d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])), x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }; };
+  const moved = () => { resetB.hidden = usual(); modelNow(); };
+  const resetCam = () => { cam = { ...USUAL }; moved(); };
+  resetB.onclick = resetCam;
+  pv.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button') || mimg.hidden || !(large || e.pointerType === 'mouse')) return;
+    try { pv.setPointerCapture(e.pointerId); } catch {}
+    pts.set(e.pointerId, [e.clientX, e.clientY, e.clientX, e.clientY]); grip = pts.size === 2 ? two() : null; e.preventDefault();
+  });
+  pv.addEventListener('pointermove', (e) => {
+    const was = pts.get(e.pointerId); if (!was) return;
+    const dx = e.clientX - was[0], dy = e.clientY - was[1]; if (!dx && !dy) return;
+    was[0] = e.clientX; was[1] = e.clientY; moving = true;
+    const W = pv.clientWidth || 1, H = pv.clientHeight || 1;
+    if (pts.size >= 2 && grip) { const g = two(); cam.zoom = clamp(cam.zoom * g.d / grip.d, 0.5, 8); cam.dx = clamp(cam.dx + (g.x - grip.x) / W, -3, 3); cam.dy = clamp(cam.dy + (g.y - grip.y) / H, -3, 3); grip = g; }
+    else if (mode === 'top' || e.shiftKey || (e.buttons & 2)) { cam.dx = clamp(cam.dx + dx / W, -3, 3); cam.dy = clamp(cam.dy + dy / H, -3, 3); }
+    else { cam.turn = (cam.turn + dx * 0.45 + 3600) % 360; cam.tilt = clamp(cam.tilt + dy * 0.35, 8, 89); }
+    moved();
+  });
+  const lift = (e) => {
+    const was = pts.get(e.pointerId); if (!was) return;
+    pts.delete(e.pointerId); grip = pts.size === 2 ? two() : null;
+    if (pts.size) return;
+    const still = Math.hypot(e.clientX - was[2], e.clientY - was[3]) < 6;
+    if (moving) { moving = false; modelNow(); }
+    if (!still || e.type !== 'pointerup') return;
+    // a tap: the small picture opens large; in the large one, two taps start over
+    if (!large) setLarge(true); else if (Date.now() - tapAt < 350) { tapAt = 0; resetCam(); } else tapAt = Date.now();
+  };
+  pv.addEventListener('pointerup', lift); pv.addEventListener('pointercancel', lift);
+  // (a finger on the small picture scrolls the page as before; a tap opens it large)
+  mimg.addEventListener('click', () => { if (!large && !pts.size && matchMedia('(pointer: coarse)').matches) setLarge(true); });
+  pv.addEventListener('wheel', (e) => {
+    if (!large || mimg.hidden) return;
+    e.preventDefault(); cam.zoom = clamp(cam.zoom * Math.exp(-e.deltaY * 0.0015), 0.5, 8);
+    moving = true; clearTimeout(wheelT); wheelT = setTimeout(() => { moving = false; modelNow(); }, 220); moved();
+  }, { passive: false });
+  pv.addEventListener('contextmenu', (e) => { if (large) e.preventDefault(); });
 
   // ---- the camera ----
   const cc = card('Camera'); let camOn = store.get('pcam:' + d.id) !== '0', fails = 0;
@@ -398,8 +474,8 @@ function openPrinter(d) {
 
   // ---- the printer's storage ----
   secTarget = secs.files;
-  const pick = document.createElement('input'); pick.type = 'file'; pick.hidden = true; pick.id = 'p-pick'; secs.files.appendChild(pick);
-  const fc = card('On the printer', ['Send a file', () => { lockHold(); pick.click(); }]); fc.el.classList.add('wide');
+  const pick = document.createElement('input'); pick.type = 'file'; pick.multiple = true; pick.hidden = true; pick.id = 'p-pick'; secs.files.appendChild(pick);
+  const fc = card('On the printer', ['Send files', () => { lockHold(); pick.click(); }]); fc.el.classList.add('wide');
   fc.body.innerHTML = '<div class="pup" hidden><div class="pup-t"></div><div class="bar-s big"><i style="width:0"></i></div></div><div class="crumb"></div><div class="flist"></div>';
   const up = fc.body.querySelector('.pup'), fl = fc.body.querySelector('.flist'), crumb = fc.body.querySelector('.crumb');
   let path = '', sending = false;
@@ -415,51 +491,74 @@ function openPrinter(d) {
       const meta = [it.s ? fmtSize(it.s) : '', fmtWhen(it.t)].filter(Boolean).join(' · ');
       row('file', it.n, meta, () => {
         const st = pstat[d.id] || {}, items = [];
-        if (it.k !== false) items.push(['Print', () => sheet('Print ' + it.n + '?', [['Start printing', async () => { try { await PR(d, 'start', { path: it.p }); toast('Starting ' + it.n, 3500, ''); showSec('print'); tick(); } catch (e) { toast(perr(e, d), 8000); } }, '', 'play']], 'Check that the bed is clear and the printer is ready.' + pStartNote(d)), '', 'play']);
+        if (it.k !== false) items.push(['Print', () => startStored(it), '', 'play']);
         if (!(st.caps && st.caps.view === false) && (/\.(gcode|gco|gc|g)$/i.test(it.p) || (d.printer === 'bambu' && /\.3mf$/i.test(it.p)))) items.push(['Look at the model', () => showPreview(it), '', 'layers']);
         if (!r.readOnly) items.push(['Delete', () => sheet('Delete ' + it.n + '?', [['Delete from the printer', async () => { try { await PR(d, 'delete', { path: it.p }); go(path); } catch (e) { toast(perr(e, d), 7000); } }, 'danger', 'trash']], 'This cannot be undone.'), 'danger', 'trash']);
         sheet(it.n, items, meta);
       }, true);
     }
-    if (!(r.items || []).length) fl.insertAdjacentHTML('beforeend', '<div class="empty-s">Nothing here yet. “Send a file” puts one on the printer.</div>');
+    if (!(r.items || []).length) fl.insertAdjacentHTML('beforeend', '<div class="empty-s">Nothing here yet. “Send files” puts some on the printer.</div>');
   };
   const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
   const upShow = (t, f) => { up.hidden = false; up.querySelector('.pup-t').textContent = t; up.querySelector('i').style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + '%'; };
-  async function send(f, print) {
-    if (sending) return toast('A file is still on its way. One at a time.', 3500, '');
-    sending = true;
-    const how = proute[d.id] || 'direct', call = (m, p) => PR(d, m, p, how), dir = path;
+  // One file to the printer, into the folder `dir`. `lead` goes before what the progress line says ("2 of 5 · ").
+  async function put(f, print, dir, lead) {
+    const how = proute[d.id] || 'direct', call = (m, p) => PR(d, m, p, how);
     let token = '';
     try {
-      upShow('Reading ' + f.name, 0);
+      upShow(lead + 'Reading ' + f.name, 0);
       token = (await call('put_begin', { name: f.name, size: f.size })).token;
       const CH = 393216;
       for (let off = 0; off < f.size; off += CH) {
         const buf = new Uint8Array(await f.slice(off, off + CH).arrayBuffer());
         await call('put_chunk', { token, data: b64(buf) });
-        upShow('Reading ' + f.name + ' · ' + Math.round((off + buf.length) / f.size * 100) + '%', (off + buf.length) / f.size);
+        upShow(lead + 'Reading ' + f.name + ' · ' + Math.round((off + buf.length) / f.size * 100) + '%', (off + buf.length) / f.size);
       }
       await call('put_end', { token, print, dir });
       for (;;) {
         const s = await call('put_state', { token });
         if (s.phase === 'done') break;
         if (s.phase === 'error') { token = ''; throw new Error(s.error || 'The printer did not take the file.'); }
-        upShow('Sending to the printer · ' + Math.round(s.size ? s.sent / s.size * 100 : 0) + '%', s.size ? s.sent / s.size : 0);
+        upShow(lead + 'Sending ' + (lead ? f.name : 'to the printer') + ' · ' + Math.round(s.size ? s.sent / s.size * 100 : 0) + '%', s.size ? s.sent / s.size : 0);
         await sleep(350);
       }
-      token = '';
+    } catch (e) {
+      if (token) call('put_abort', { token }).catch(() => {});
+      throw e;
+    }
+  }
+  async function send(f, print) {
+    if (sending) return toast('Files are still on their way. Wait for them to arrive.', 3500, '');
+    sending = true; const dir = path;
+    try {
+      await put(f, print, dir, '');
       toast(print ? 'Sent. ' + pName(d) + ' is starting ' + f.name + '.' : 'Sent ' + f.name + ' to ' + pName(d) + '.', 4500, '');
       if (alive()) { go(dir); if (print) { showSec('print'); tick(); } }
-    } catch (e) {
-      toast('Sending failed: ' + perr(e, d), 8000);
-      if (token) call('put_abort', { token }).catch(() => {});
-    }
+    } catch (e) { toast('Sending failed: ' + perr(e, d), 8000); }
     up.hidden = true; sending = false;
   }
+  // Several files: one after the other (a printer takes one at a time), each said by name, and what did not arrive said at the end.
+  async function sendAll(files) {
+    if (sending) return toast('Files are still on their way. Wait for them to arrive.', 3500, '');
+    sending = true; const dir = path, failed = []; let ok = 0;
+    for (let i = 0; i < files.length; i++) {
+      if (!alive()) { failed.push([files[i].name, 'stopped when the printer’s screen was left']); continue; }
+      try { await put(files[i], false, dir, (i + 1) + ' of ' + files.length + ' · '); ok++; if (alive()) go(dir); } catch (e) { failed.push([files[i].name, perr(e, d)]); }
+    }
+    up.hidden = true; sending = false;
+    if (!failed.length) toast('Sent ' + ok + ' files to ' + pName(d) + '.', 4500, '');
+    else toast((ok ? 'Sent ' + ok + ' of ' + files.length + '. ' : 'Nothing was sent. ') + 'Not sent: ' + failed[0][0] + ' (' + failed[0][1] + ')' + (failed.length > 1 ? ' and ' + (failed.length - 1) + ' more' : '') + '.', 10000);
+  }
   pick.onchange = () => {
-    const f = pick.files && pick.files[0]; pick.value = ''; if (!f) return;
-    if (!f.size) return toast('That file is empty.', 4000);
-    sheet(f.name, [['Send and print now', () => send(f, true), '', 'play'], ['Just send it', () => send(f, false), '', 'upload']], fmtSize(f.size) + ' · check that the bed is clear before printing.' + pStartNote(d));
+    const all = [...(pick.files || [])]; pick.value = ''; if (!all.length) return;
+    const files = all.filter((f) => f.size);
+    if (!files.length) return toast(all.length > 1 ? 'Those files are empty.' : 'That file is empty.', 4000);
+    if (files.length === 1) {
+      const f = files[0];
+      return sheet(f.name, [['Send and print now', () => send(f, true), '', 'play'], ['Just send it', () => send(f, false), '', 'upload']], fmtSize(f.size) + ' · check that the bed is clear before printing.' + pStartNote(d));
+    }
+    sheet('Send ' + files.length + ' files', [['Send them', () => sendAll(files), '', 'upload']],
+      files.slice(0, 3).map((f) => f.name).join(', ') + (files.length > 3 ? ' and ' + (files.length - 3) + ' more' : '') + ' · ' + fmtSize(files.reduce((n, f) => n + f.size, 0)) + (all.length > files.length ? ' · ' + (all.length - files.length) + ' empty, left out' : '') + '. To print one, tap it in the list once it is there.');
   };
   secTarget = null;
 

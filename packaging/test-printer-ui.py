@@ -100,6 +100,23 @@ def pick_file(name):
     c.send('DOM.setFileInputFiles', {'files': [os.path.join(SAMPLES, name)], 'nodeId': node}, D['S'])
 
 
+def pick_files(names):
+    doc = c.send('DOM.getDocument', {'depth': 0}, D['S'])['root']['nodeId']
+    node = c.send('DOM.querySelector', {'nodeId': doc, 'selector': '#p-pick'}, D['S'])['nodeId']
+    c.send('DOM.setFileInputFiles', {'files': [os.path.join(SAMPLES, n) for n in names], 'nodeId': node}, D['S'])
+
+
+def cam():
+    """From where the model is drawn: "turn tilt closeness"."""
+    return ev("(() => { const i = document.querySelector('.pv:not(.cam) img'); return i && !i.hidden ? i.dataset.cam : ''; })()") or ''
+
+
+def fingers(moves):
+    """Fingers on the large picture of the model. `moves`: a list of (what, finger, right, down) from its middle."""
+    ev("(() => { const pv = document.querySelector('.mc.large .pv'), r = pv.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;"
+       " for (const [t, id, dx, dy] of %s) pv.dispatchEvent(new PointerEvent('pointer' + t, { pointerId: id, pointerType: 'touch', clientX: x + dx, clientY: y + dy, bubbles: true, cancelable: true })); })()" % json.dumps(moves))
+
+
 def layer_in(sel):
     """The layer number in a line like "Layer 8 of 15 ...", or 0."""
     m = re.match(r'Layer (\d+) of', text_of(sel))
@@ -228,6 +245,7 @@ wait_for(lambda: state() == 'Ready', 'its state: ' + state())
 
 ev("$('m-back').click()")
 wait_for(lambda: ev("document.querySelectorAll('#cards .card').length === 6"), 'six cards')
+wait_for(lambda: text_of('#sum') == '6 of 6 online', 'the six printers to be counted as online: ' + text_of('#sum'), 30)
 check('the list shows the six printers and counts them', text_of('#tabs button.on .n') == '6' and text_of('#sum') == '6 of 6 online', text_of('#sum'))
 # The name of the print server's maker may only be used free of charge by products that are free; Fleet is sold.
 NAME = 'Octo' + 'Print'
@@ -315,7 +333,35 @@ click('#panel button', 'Look at the model')
 wait_for(lambda: '220 layers' in text_of('#m-body .pv-cap'), 'the preview: ' + text_of('#m-body .pv-cap') + text_of('#m-body .pv-msg'), 40)
 check('a file can be looked at before printing it', text_of('#m-body .mc h3 span') != '' and 'vase.gcode' in text_of('#m-body .pv-cap'), text_of('#m-body .pv-cap'))
 shot('08-preview')
-click('#m-body .mc h3 button', 'Back to the print')
+check('the picture of a file comes with its own Print button', text_of('#m-body .pv-print') == 'Print this file' and cam() == '45 30 1', text_of('#m-body .pv-print') + ' ' + cam())
+# from all sides: the picture opens large, and there it can be turned, brought closer and moved
+click('#m-body .pv-big', '', 'the button that opens the model large')
+wait_for(lambda: ev("!!document.querySelector('body > .mc.large') && !document.querySelector('#m-body .pv:not(.cam)')"), 'the large view of the model')
+check('the model opens large, and says how it is moved', 'turns it' in text_of('.mc.large .pv-hint') and text_of('.mc.large .pv-close') == 'Close' and ev("document.querySelector('.mc.large').getBoundingClientRect().height") >= 850, text_of('.mc.large .pv-hint'))
+fingers([('down', 7, 0, 0)] + [('move', 7, 15 * i, 5 * i) for i in range(1, 9)] + [('up', 7, 120, 40)])
+wait_for(lambda: cam() == '99 44 1', 'the model seen from where the finger turned it: ' + cam(), 20)
+check('one finger turns and tilts it', ev("document.querySelector('.mc.large .pv img').naturalWidth") > 300 and not ev("document.querySelector('.mc.large .pv-reset').hidden"), cam())
+fingers([('down', 1, -40, 0), ('down', 2, 40, 0), ('move', 1, -80, 0), ('move', 2, 80, 0), ('up', 1, -80, 0), ('up', 2, 80, 0)])
+wait_for(lambda: cam() == '99 44 2', 'the model brought closer: ' + cam(), 20)
+check('two fingers bring it closer', True, cam())
+shot('08b-model-large')
+click('.mc.large .pv-reset')
+wait_for(lambda: cam() == '45 30 1', 'the usual view again: ' + cam(), 20)
+check('"Reset the view" puts it back', ev("document.querySelector('.mc.large .pv-reset').hidden"))
+ev("goBack()")
+check('Back closes the large view and leaves the printer\'s screen as it was', ev("!document.querySelector('.mc.large') && !!document.querySelector('#m-body .pv:not(.cam)') && screenNow === 'machine' && pvClose === null"))
+# printing from the picture
+click('#m-body .pv-big', '', 'the button that opens the model large')
+click('.mc.large .pv-print', 'Print this file')
+wait_for(lambda: 'Print vase.gcode?' in text_of('#panel h3'), 'the question before printing: ' + text_of('#panel'))
+check('printing from the picture asks first, on top of the large view', ev("!!document.querySelector('.mc.large')") and control('/state')['moonraker']['state'] != 'printing')
+click('#panel button', 'Start printing')
+wait_for(lambda: state() == 'Printing' and control('/log')['moonraker'][-1] == 'start vase.gcode', 'the print started from the picture: ' + state() + ' ' + str(control('/log')['moonraker'][-2:]), 30)
+check('and then prints that file, closes the large view and shows the print', ev("!document.querySelector('.mc.large')") and text_of('#m-body .pp-file') == 'vase.gcode', text_of('#m-body .pp-file'))
+check('while it prints, the Print button of a picture is not there to be pressed', ev("document.querySelector('#m-body .pv-print').hidden"))
+click('#m-body .pp-btns button', 'Cancel print')
+click('#panel button', 'Cancel the print')
+wait_for(lambda: state() == 'Cancelled', 'the print to stop: ' + state())
 click('#m-body .tabs2 button', 'Files')
 BIG = big_gcode(os.path.join(SAMPLES, 'big.gcode'))
 pick_file('big.gcode')
@@ -325,12 +371,27 @@ wait_for(lambda: seen.add(text_of('#m-body .pup-t').split(' · ')[0]) or 'Sent b
 check('a file of %.1f MB arrives whole, with its progress shown on the way' % (BIG / 1e6), control('/log')['moonraker'][-1] == 'upload big.gcode %d' % BIG and 'Reading big.gcode' in seen, control('/log')['moonraker'][-1] + ' ' + str(sorted(seen)))
 wait_for(lambda: ev("[...document.querySelectorAll('#m-body .flist .fr .fn')].map((x) => x.textContent)[1]") == 'big.gcode', 'the new file in the list')
 check('and shows up in the list, newest first', True)
+# several files at once
+for name in ('part-a.gcode', 'part-b.gcode', 'part-c.gcode'):
+    open(os.path.join(SAMPLES, name), 'wb').write(open(os.path.join(SAMPLES, 'small.gcode'), 'rb').read() + b'; ' + name.encode() + b'\n')
+open(os.path.join(SAMPLES, 'nothing.gcode'), 'wb').close()
+ev("$('toast').hidden = true")
+pick_files(['part-a.gcode', 'nothing.gcode', 'part-b.gcode', 'part-c.gcode'])
+wait_for(lambda: 'Send 3 files' in text_of('#panel h3'), 'the question before several files are sent: ' + text_of('#panel') + toast())
+check('several files can be picked at once; an empty one is left out and said so', 'part-a.gcode, part-b.gcode, part-c.gcode' in text_of('#panel .sub') and '1 empty, left out' in text_of('#panel .sub'), text_of('#panel .sub'))
+click('#panel button', 'Send them')
+seen = set()
+wait_for(lambda: seen.add(text_of('#m-body .pup-t')[:8]) or 'Sent 3 files' in toast(), 'the three files to arrive: ' + toast(), 60)
+sent = control('/log')['moonraker'][-3:]
+check('they go to the printer one after the other, each counted on the way', [l.split()[:2] for l in sent] == [['upload', 'part-a.gcode'], ['upload', 'part-b.gcode'], ['upload', 'part-c.gcode']] and {'1 of 3 ·', '2 of 3 ·', '3 of 3 ·'} <= seen, str(sent) + ' ' + str(sorted(seen)))
+wait_for(lambda: all(n in (ev("[...document.querySelectorAll('#m-body .flist .fr .fn')].map((x) => x.textContent)") or []) for n in ('part-a.gcode', 'part-b.gcode', 'part-c.gcode')), 'the three files in the list')
+check('and all of them are in the list afterwards, with nothing started', control('/state')['moonraker']['state'] != 'printing')
 click('#m-body .flist .fr', 'small.gcode')
 click('#panel button', 'Delete')
 wait_for(lambda: 'Delete small.gcode?' in text_of('#panel h3'), 'the question before deleting')
 click('#panel button', 'Delete from the printer')
 wait_for(lambda: 'small.gcode' not in control('/state')['moonraker']['files'], 'the file to go')
-wait_for(lambda: ev("[...document.querySelectorAll('#m-body .flist .fr .fn')].map((x) => x.textContent).join()") == 'parts,big.gcode,vase.gcode,cube.gcode', 'the list to follow')
+wait_for(lambda: sorted(ev("[...document.querySelectorAll('#m-body .flist .fr .fn')].map((x) => x.textContent)")) == ['big.gcode', 'cube.gcode', 'part-a.gcode', 'part-b.gcode', 'part-c.gcode', 'parts', 'vase.gcode'], 'the list to follow')
 check('a file is deleted after asking, and the list follows', True)
 click('#m-body .flist .fr', 'cube.gcode')
 click('#panel button', 'Print')

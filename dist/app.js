@@ -12,6 +12,7 @@ const FULL = ['viewer', 'term', 'intro'];
 const wideQ = window.matchMedia('(min-width: 820px)');
 const isWide = () => DESK && wideQ.matches;
 function show(id) {
+  if (pvClose) pvClose(); // (the large view of a printer's model belongs to the screen that is being left)
   screenNow = id; const wide = isWide();
   document.body.classList.toggle('wide', wide);
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id && !(wide && s.id === 'list' && !FULL.includes(id));
@@ -69,6 +70,7 @@ const P = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   pin: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/>',
   shield: '<path d="M12 3l8 3v6c0 4.6-3.2 8-8 9-4.8-1-8-4.4-8-9V6l8-3z"/>',
+  expand: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
   bksp: '<path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7 6-7zM12 9.5l5 5M17 9.5l-5 5"/>',
   gear: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
@@ -550,7 +552,9 @@ function notifBox() {
   const b = box('<b>Show phone notifications on the computer</b>');
   const on = N.notifAccess();
   b.insertAdjacentHTML('beforeend', '<p>' + (on ? 'Notification access is on.' : 'Needs notification access: tap below, then switch on Fleet.') + '</p>');
-  if (!on) btn(b, 'Grant notification access', () => N.openNotifSettings(), 'pri');
+  // said in full, and agreed to, before Android's own switch is shown
+  if (!on) btn(b, 'Grant notification access', () => sheet('Show this phone’s notifications on your computer?', [['Agree and continue', () => N.openNotifSettings(), '', 'shield']],
+    'Fleet will read the notifications that arrive on this phone (which app, the title and the text) and send them over the encrypted link to the computer you paired, only to show them there. They go nowhere else, Fleet’s developer never sees them, and they are not kept. You can turn this off here at any time.'), 'pri');
   btn(b, N.mirrorOn() ? 'Sending notifications: on (tap to turn off)' : 'Sending notifications: off (tap to turn on)', () => { N.setMirror(!N.mirrorOn()); renderLink(); });
   b.insertAdjacentHTML('beforeend', '<p>They travel over the encrypted link to your computer, so “Stay connected” has to be on' + (linkOff() ? ' (it is off right now)' : '') + '. Ongoing and private notifications are skipped.</p>');
 }
@@ -1036,7 +1040,7 @@ function intro(first) {
     ['monitor', 'Computers and servers', '<p><b>Computers</b> are your desktops and laptops. <b>Servers</b> are the machines that stay on all the time.</p><p>fleet-qr puts each one in the right tab, and you can move it any time under Edit.</p>'],
     ['printer', '3D printers too', '<p>Open the <b>Printers</b> list and tap Add. Fleet looks for the printers on your network and adds one with a tap.</p><p>You then see the print, its layers and the camera, can pause or stop it, and send a file to print. Away from home, Fleet reaches the printer through one of your computers.</p>'],
     ['phone', 'Connect phone and computer', '<p>Open Fleet on your computer and scan the code it shows (Add, then Scan a QR code). One scan adds that computer to your phone and pairs the two apps.</p><p>After that your phone’s notifications show on the computer, you can send text to the phone, and the computer can play, pause and skip its music, change its volume and make it ring. Computers you add on the phone are sent to the computer app too. You can pair as many phones as you like.</p>'],
-    ['globe', 'Away from home', '<p>At home Fleet talks straight to your machines over your own network. Nothing goes through anyone else’s server.</p><p>To reach them from anywhere, install <b>Tailscale</b> on the machine and on this device, then run fleet-qr again and scan the new code. Fleet uses the Tailscale address by itself when you are out.</p>'],
+    ['globe', 'Away from home', '<p>At home Fleet talks straight to your machines over your own network. Nothing goes through anyone else’s server.</p><p>To reach them from anywhere, install <b>Tailscale</b> on your machines and on this device. <b>Settings, Away from home</b> takes you through it in four steps and finds your machines’ addresses for you. Fleet then uses Tailscale by itself when you are out.</p>'],
     ['download', 'Install on your computer', (mobile && FLEET_DOWNLOAD ? '<p>Get the computer version here:</p><code>' + esc(FLEET_DOWNLOAD) + '</code>' : '') + '<p>On Linux, from a terminal:</p><code>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash</code><p>On a server (no desktop needed):</p><code>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --server</code><p>To control a Mac, run the first command in Terminal on the Mac. To control a Windows PC, run this in PowerShell on it:</p><code>irm https://github.com/viv1810x/c8-fleet/releases/latest/download/install.ps1 | iex</code><p class="small">Tap a command to select it.</p>'],
   ];
   let i = 0;
@@ -1275,6 +1279,7 @@ function goBack() {
   if (!$('lock').hidden) return;
   if (scanning) { $('scancancel').click(); return; }
   if (!$('sheet').hidden) { $('sheet').hidden = true; return; }
+  if (pvClose) { pvClose(); return; }
   const via = { edit: 'e-cancel', term: 't-back', machine: 'm-back', viewer: 'v-close', link: 'l-back', phone: 'p-back', settings: 's-back', intro: 'i-skip' }[screenNow];
   if (via === 'i-skip' && $('i-skip').hidden) $('i-next').click(); else if (via) $(via).click();
 }

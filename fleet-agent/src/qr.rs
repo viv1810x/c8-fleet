@@ -178,9 +178,24 @@ pub fn run(args: Vec<String>) {
 }
 
 /// This machine's Tailscale IPv4 address, if Tailscale is installed and connected.
-fn tailscale_ip() -> Option<String> {
-    let run = |program: &str| std::process::Command::new(program).args(["ip", "-4"]).stderr(std::process::Stdio::null()).output().ok();
-    let o = run("tailscale").or_else(|| if cfg!(windows) { run("C:\\Program Files\\Tailscale\\tailscale.exe") } else { None })?;
+pub(crate) fn tailscale_ip() -> Option<String> {
+    let v4 = |ip: &str| ip.split('.').count() == 4 && ip.split('.').all(|p| p.parse::<u8>().is_ok());
+    // FLEET_TAILSCALE_IP says it outright: for the tests, and for a machine that keeps the tailscale program somewhere unusual
+    if let Ok(ip) = std::env::var("FLEET_TAILSCALE_IP") {
+        let ip = ip.trim().to_string();
+        return v4(&ip).then_some(ip);
+    }
+    let run = |program: &str| std::process::Command::new(program).args(["ip", "-4"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok();
+    let o = run("tailscale").or_else(|| {
+        if cfg!(windows) {
+            run("C:\\Program Files\\Tailscale\\tailscale.exe")
+        } else if cfg!(target_os = "macos") {
+            // the Mac app is its own command-line program when it is given arguments
+            run("/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+        } else {
+            None
+        }
+    })?;
     let ip = String::from_utf8_lossy(&o.stdout).lines().next()?.trim().to_string();
-    (o.status.success() && ip.split('.').count() == 4 && ip.split('.').all(|p| p.parse::<u8>().is_ok())).then_some(ip)
+    (o.status.success() && v4(&ip)).then_some(ip)
 }

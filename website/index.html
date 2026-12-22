@@ -3,135 +3,124 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fleet · Control your computers and servers from your phone</title>
-<meta name="description" content="See and control your computers and servers from your phone, and your phone from your computer. Remote screen with trackpad and keyboard, terminal, files, power, music and volume, and your 3D printers with their layers and camera. Android, Linux, Mac and Windows.">
+<title>Fleet · Remote control for your computers, servers and 3D printers</title>
+<meta name="description" content="See and control your computers and servers from your phone: the real screen with a trackpad and keyboard, a terminal, files and power. Watch and run your 3D printers. Private: no account, no cloud, straight between your own devices.">
+<meta name="theme-color" content="#0b0c0f">
+<meta property="og:site_name" content="Fleet">
 <meta property="og:title" content="Fleet: all your machines, in your pocket">
-<meta property="og:description" content="Remote screen, terminal, files and power for your computers, with your phone's music, volume and notifications on your computer.">
-<meta property="og:image" content="https://viv1810x.github.io/c8-fleet/img/desktop-swirl.png">
+<meta property="og:description" content="Remote screen, terminal, files and power for your computers and servers, and your 3D printers with their layers and camera. No account, no cloud.">
+<meta property="og:image" content="https://viv1810x.github.io/c8-fleet/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta property="og:url" content="https://viv1810x.github.io/c8-fleet/">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://viv1810x.github.io/c8-fleet/">
 <link rel="icon" href="icon.png">
-<style>
-:root{--bg:#07090f;--s1:#10131c;--s2:#171b27;--line:#ffffff17;--tx:#f3f5fa;--tx2:#a5adc0;--blue:#4a86ff;--yellow:#ffc83d;--acc:#4a86ff;color-scheme:dark}
-*{box-sizing:border-box}html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--tx);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
-body:before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(55% 45% at 12% 0,#2f6bff40,transparent 70%),radial-gradient(45% 40% at 100% 10%,#ffb02e2e,transparent 70%),radial-gradient(60% 40% at 50% 100%,#2f6bff22,transparent 70%)}
-a{color:#8db4ff;text-decoration:none}a:hover{text-decoration:underline}
-img{max-width:100%;height:auto;display:block}
-.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
-nav{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
-.logo{display:flex;align-items:center;gap:11px;font-weight:800;font-size:21px;color:var(--tx)}
-.logo img{width:34px;height:34px;border-radius:10px}
-nav .links{display:flex;gap:26px;font-size:15px}nav .links a{color:var(--tx2)}nav .links a:hover{color:var(--tx);text-decoration:none}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:14px 26px;border-radius:14px;font-weight:700;font-size:16px;border:1px solid var(--line);background:var(--s2);color:var(--tx);cursor:pointer}
-.btn.pri{background:linear-gradient(135deg,var(--blue),#2f6bff);border:0;color:#fff;box-shadow:0 12px 34px #2f6bff55}
-.btn:hover{text-decoration:none;filter:brightness(1.12)}
-.tag{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;color:var(--yellow);background:#ffc83d1c;border-radius:99px;padding:5px 12px;margin-bottom:14px}
-.hero{display:grid;grid-template-columns:1fr 1.15fr;gap:46px;align-items:center;padding:40px 0 84px}
-h1{font-size:clamp(38px,5.6vw,66px);line-height:1.03;margin:0 0 20px;letter-spacing:-1.6px}
-h1 em{font-style:normal;background:linear-gradient(110deg,var(--blue),var(--yellow));-webkit-background-clip:text;background-clip:text;color:transparent}
-.lead{font-size:20px;color:var(--tx2);max-width:30em;margin:0 0 30px}
-.cta{display:flex;gap:12px;flex-wrap:wrap}
-.fine{color:var(--tx2);font-size:14px;margin-top:16px}
-.shots{position:relative;padding:0 0 30px}
-.shots .d{border-radius:16px;border:1px solid var(--line);box-shadow:0 40px 90px #000a,0 0 0 1px #ffffff0d}
-.shots .p{position:absolute;right:-6px;bottom:-4px;width:30%;border-radius:22px;border:6px solid #1b1f2b;box-shadow:0 30px 60px #000b}
-section{padding:70px 0}
-h2{font-size:clamp(28px,4vw,44px);margin:0 0 12px;letter-spacing:-.9px;line-height:1.1}
-.sub{color:var(--tx2);margin:0 0 40px;max-width:42em;font-size:18px}
-.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.card{background:linear-gradient(180deg,#ffffff0a,#ffffff04);border:1px solid var(--line);border-radius:22px;padding:26px}
-.card .ic{width:46px;height:46px;border-radius:14px;background:#4a86ff26;color:#8db4ff;display:grid;place-items:center;margin-bottom:16px}
-.card:nth-child(even) .ic{background:#ffc83d22;color:var(--yellow)}
-.card svg{width:25px;height:25px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.card h3{margin:0 0 8px;font-size:19px}.card p{margin:0;color:var(--tx2);font-size:15.5px}
-.split{display:grid;grid-template-columns:1fr 1fr;gap:50px;align-items:center}
-.split.rev>:first-child{order:2}
-.split img{border-radius:16px;border:1px solid var(--line);box-shadow:0 30px 70px #000a}
-.split .ph{max-width:340px;margin:0 auto;border-radius:30px;border:7px solid #1b1f2b;max-height:640px;object-fit:cover;object-position:top}
-.list{list-style:none;padding:0;margin:20px 0 0}.list li{display:flex;gap:12px;margin:12px 0;color:var(--tx2)}
-.list li:before{content:"";flex:none;width:22px;height:22px;margin-top:3px;border-radius:50%;background:linear-gradient(135deg,var(--blue),var(--yellow))}
-.list b{color:var(--tx)}
-.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;counter-reset:s}
-.steps .card:before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--blue),#2f6bff);font-weight:800;margin-bottom:14px}
-.dl{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.dl .card{padding:30px}.dl h3{font-size:24px}
-code,pre{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
-pre{background:#05070b;border:1px solid var(--line);border-radius:12px;padding:14px 16px;overflow-x:auto;font-size:13.5px;margin:12px 0;color:#d7e3ff;white-space:pre-wrap;word-break:break-all}
-ol{padding-left:20px;color:var(--tx2)}ol li{margin:6px 0}
-details{background:var(--s1);border:1px solid var(--line);border-radius:16px;padding:6px 22px;margin:10px 0}
-summary{cursor:pointer;font-weight:700;padding:14px 0;font-size:17px}details p{color:var(--tx2);margin:0 0 16px}
-footer{border-top:1px solid var(--line);padding:34px 0 60px;color:var(--tx2);font-size:14px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
-.marks{color:var(--tx3,#8791a0);font-size:12.5px;line-height:1.5;margin:0 0 34px;max-width:860px}.marks a{color:inherit}
-@media(max-width:900px){.hero,.split{grid-template-columns:1fr;gap:30px}.split.rev>:first-child{order:0}.grid,.dl{grid-template-columns:1fr}.steps{grid-template-columns:1fr 1fr}nav .links{display:none}.shots .p{width:34%}}
-@media(max-width:520px){.steps{grid-template-columns:1fr}}
-</style>
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="site.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fleet","applicationCategory":"UtilitiesApplication","operatingSystem":"Android, Linux, macOS, Windows","description":"Remote control for your own computers, servers and 3D printers: screen, terminal, files, power, and prints with their layers and camera. End-to-end encrypted, with no account and no cloud.","url":"https://viv1810x.github.io/c8-fleet/","image":"https://viv1810x.github.io/c8-fleet/icon.png","license":"https://opensource.org/license/mit","codeRepository":"https://github.com/viv1810x/c8-fleet"}
+</script>
 </head>
 <body>
-<div class="wrap">
-  <nav>
-    <div class="logo"><img src="icon.png" alt="" width="34" height="34">Fleet</div>
-    <div class="links"><a href="#features">Features</a><a href="#phone">Your phone</a><a href="#themes">Themes</a><a href="#download">Download</a><a href="#faq">FAQ</a></div>
-    <a class="btn" href="#download">Get Fleet</a>
-  </nav>
+<a class="skip" href="#features">Skip to what Fleet does</a>
+<div class="top" id="top"><div class="wrap"><nav>
+  <a class="logo" href="#"><img src="icon.png" alt="" width="34" height="34">Fleet</a>
+  <div class="links"><a href="#features">Features</a><a href="#printers">3D printers</a><a href="#away">Away from home</a><a href="#private">Privacy</a><a href="#download">Download</a><a href="#faq">Questions</a></div>
+  <a class="btn pri sm" href="#download">Get Fleet</a>
+</nav></div></div>
 
+<main>
+<div class="wrap">
   <header class="hero">
     <div>
       <span class="tag">Android · Linux · Mac · Windows · any browser</span>
       <h1>All your machines, <em>in your pocket.</em></h1>
-      <p class="lead">See and control your computers and servers from your phone: the real screen with a trackpad and keyboard, a terminal, files and power. And your phone's music, volume and notifications right on your computer. New in 1.2: your 3D printers, with the print, its layers and the camera.</p>
-      <div class="cta"><a class="btn pri" href="#download">Download Fleet</a><a class="btn" href="#features">See what it does</a></div>
-      <p class="fine">Encrypted from device to device. No account, no cloud, no tracking. Free and open source.</p>
+      <p class="lead">See and control your computers and servers from your phone: the real screen with a trackpad and keyboard, a terminal, files and power. Watch your 3D prints grow layer by layer. All of it straight between your own devices.</p>
+      <div class="cta"><a class="btn pri" href="#download">Get Fleet</a><a class="btn" href="#features">See what it does</a></div>
+      <p class="fine">No account. No cloud. No tracking. Open source.</p>
+      <p class="note" id="rel" hidden></p>
     </div>
     <div class="shots">
-      <img class="d" src="img/desktop-swirl.png" alt="Fleet on a computer: stats, power and sound for a machine" width="1120" height="740">
-      <img class="p" src="img/phone-list.png" alt="Fleet on a phone: a list of machines" width="390" height="844">
+      <img class="d" src="img/computer-wide.webp" alt="Fleet on a computer: the list of machines beside one computer's processor, memory, disk and power buttons" width="1600" height="1000">
+      <img class="p" src="img/phone-computers.webp" alt="Fleet on a phone: a list of computers, most of them online" width="540" height="960">
     </div>
   </header>
 </div>
 
-<section id="features"><div class="wrap">
+<section id="features" class="alt"><div class="wrap">
   <h2>Everything you reach for, in one app</h2>
   <p class="sub">Fleet Agent runs quietly on each machine. The app on your phone, and on your computer, talks to it directly and securely.</p>
   <div class="grid">
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><h3>Real remote desktop</h3><p>The screen at its true shape, with a dotted trackpad, left and right click, scrolling and a keyboard. Several monitors show as small windows you tap to enlarge.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="3"/><path d="M7 11h.01M11 11h.01M15 11h.01M8 15h8"/></svg></div><h3>A keyboard with every key</h3><p>Ctrl, Alt, Super, Esc, arrows and F-keys, sent exactly as pressed. Fleet's own keyboard, not your phone's.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg></div><h3>Terminal</h3><p>A full SSH terminal, at home or away. Fleet remembers each machine and warns you if it ever changes.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.4 6.4a8 8 0 1 0 11.2 0"/></svg></div><h3>Power and sound</h3><p>Wake a sleeping PC, then lock, sleep, restart or shut it down. Change the volume and brightness, and keep it awake.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg></div><h3>Files and programs</h3><p>Browse and download files, watch CPU, memory and disks, and close programs that misbehave.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg></div><h3>Home or away</h3><p>On your Wi-Fi it connects directly. Away from home it goes through Tailscale, your own private network. There is no Fleet cloud in between.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M4 8.5h16M10 8.5v3h4v-3M12 11.5v1.5M9 17.5h6"/></svg></div><h3>Watch your 3D print</h3><p>Progress, time left and temperatures, the model drawn layer by layer as it is printed, and the camera: the printer's own, or a USB camera on a computer next to it.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 16V5M7 9l5-5 5 5M5 20h14"/></svg></div><h3>Send a file and print</h3><p>Send a file from your phone or computer to the printer and start it. Browse the printer's storage, look at a model before printing it, pause or cancel from anywhere.</p></div>
-    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></div><h3>Printers add themselves</h3><p>Fleet finds the printers on your network; one tap adds one. It can be used with printers that run Klipper, OctoPrint or PrusaLink, and with Bambu Lab, Creality and recent Elegoo printers.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></div><h3>Real remote desktop</h3><p>The screen at its true shape, with a trackpad, left and right click, scrolling and a keyboard. Several monitors show as small windows you tap to enlarge.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7 14h10"/></svg></div><h3>A keyboard with every key</h3><p>Ctrl, Alt, Super, Esc, arrows and F-keys, sent exactly as pressed. Fleet's own keyboard, not your phone's.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M5 8l4 4-4 4M12 16h7"/></svg></div><h3>Terminal</h3><p>A full SSH terminal, at home or away. Fleet remembers each machine and warns you if it ever changes.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7.2a8 8 0 1 0 11.4 0"/></svg></div><h3>Power and sound</h3><p>Wake a sleeping PC, then lock, sleep, restart or shut it down. Change the volume and brightness, and keep it awake.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><h3>Files and programs</h3><p>Browse and download files, watch processor, memory and disks, and close programs that misbehave.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></svg></div><h3>Your phone, on your computer</h3><p>Pair a phone with one scan. Its notifications pop up on your desktop, you control its music and volume, and you can make it ring when it is lost.</p></div>
   </div>
 </div></section>
 
-<section id="phone"><div class="wrap">
+<section id="printers"><div class="wrap">
   <div class="split">
     <div>
-      <span class="tag">Phone and computer</span>
-      <h2>Your phone, on your computer</h2>
-      <p class="sub" style="margin-bottom:0">Pair as many phones as you like with one scan. Then your computer can do things with them.</p>
+      <span class="tag">3D printers</span>
+      <h2>Your prints, wherever you are</h2>
+      <p class="sub" style="margin-bottom:0">Fleet finds the printers on your network. One tap adds one.</p>
       <ul class="list">
-        <li><div><b>Notifications on your computer.</b> Messages and alerts from your phone pop up on the desktop.</div></li>
-        <li><div><b>Music and volume.</b> Play, pause and skip, see what is playing, turn it up or down.</div></li>
-        <li><div><b>Find my phone.</b> Make it ring at full volume, even on silent.</div></li>
-        <li><div><b>Add once, use everywhere.</b> Scan a machine's code on your phone and send it to your computer app too.</div></li>
+        <li><span><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg></span><div><b>Watch the print.</b> Progress, layer, time left and temperatures, and the camera: the printer's own, or a USB camera on a computer next to it. Pause or cancel from anywhere.</div></li>
+        <li><span><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg></span><div><b>The model from all sides.</b> Drawn from the file itself, up to the layer being printed. Open it large and turn it, tilt it and bring it closer with your fingers or the mouse.</div></li>
+        <li><span><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg></span><div><b>Send files and print.</b> Send one file or several at once from your phone or computer. Look at any file before printing it, and start it right from its picture.</div></li>
       </ul>
+      <p class="small" style="margin-top:22px">Can be used with printers that run Klipper with Moonraker or PrusaLink, with Bambu Lab printers in their local network mode, with Creality and recent Elegoo printers, and with printers behind a print server. <a href="#faq">Which exactly?</a></p>
     </div>
-    <img src="img/desktop-phones.png" alt="The Phones page in Fleet on a computer, with music and volume controls" width="1120" height="740" loading="lazy">
+    <div class="phones">
+      <img class="ph" src="img/phone-printing.webp" alt="A print at 62 percent on a phone: layer, time left, temperatures, Pause and Cancel" width="540" height="960" loading="lazy">
+      <img class="ph" src="img/phone-model.webp" alt="The model of a vase, turned by hand, with a Print this file button" width="540" height="960" loading="lazy">
+    </div>
   </div>
 </div></section>
 
-<section id="themes"><div class="wrap">
+<section id="new" class="alt"><div class="wrap">
+  <span class="tag">New in Fleet 2</span>
+  <h2>Redrawn from the first screen to the last</h2>
+  <p class="sub">A calmer look, and the options people asked for.</p>
+  <div class="grid">
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M9.5 4.5v15"/></svg></div><h3>At home on every screen</h3><p>Your lists at the bottom of a phone, under your thumb. In a computer's window the list stays beside the machine you opened, with keyboard shortcuts.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></div><h3>Settings for the way you work</h3><p>Eight looks, light and dark, text size, which list opens first, how lists are ordered, picture quality, Celsius or Fahrenheit, and whether power buttons ask first.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></div><h3>A lock on the door</h3><p>Set a PIN, and Fleet asks for it when it opens or after it was left alone. For the phone that sometimes ends up in other hands.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 20h14"/></svg></div><h3>Backups</h3><p>Save your list of machines to a file and bring it back on another phone or computer. You choose whether passwords and keys go into it.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></div><h3>Find it fast</h3><p>Search across all your machines, pin the ones you use most, and give each its own colour.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></div><h3>Away from home, set up for you</h3><p>A page in Settings takes you through Tailscale in four steps and finds your machines' addresses by itself.</p></div>
+  </div>
+</div></section>
+
+<section id="away"><div class="wrap">
   <div class="split rev">
     <div>
-      <h2>Make it yours</h2>
-      <p class="sub" style="margin-bottom:0">Pick a colour theme in one tap: Violet, Swirl (the blue and yellow of the app icon), Ocean, Forest, Sunset, Midnight, Black or Paper. Fine-tune the accent colour, corners and spacing if you like.</p>
+      <span class="tag">Away from home</span>
+      <h2>Reach home from anywhere, with Tailscale</h2>
+      <p class="sub" style="margin-bottom:0">At home, Fleet talks straight to your machines. Away from home it reaches them over <a href="https://tailscale.com">Tailscale</a>, a private network between your own devices that is free for personal use. Nothing to open on your router, and no Fleet server in between: there is none.</p>
+      <ol class="how">
+        <li><b>Get Tailscale on your phone</b>Install it from <a href="https://tailscale.com/download">tailscale.com/download</a>, open it and sign in.</li>
+        <li><b>Get Tailscale on each computer</b>Install it on every machine you want to reach and sign in with the same account. For a server without a desktop, the download page gives one command to run.</li>
+        <li><b>Let Fleet find the addresses</b>At home, open <i>Settings → Away from home</i> in Fleet and tap <i>Check my machines</i>. Fleet asks each computer for its Tailscale address and remembers it.</li>
+        <li><b>When you are out</b>Switch Tailscale on, on your phone. Fleet uses it by itself, and a machine reached that way says “via Tailscale”.</li>
+      </ol>
+      <p class="small">Printers need no Tailscale of their own: away from home, Fleet reaches a printer through one of your computers at home. Tailscale is a product of Tailscale Inc.; Fleet is an independent app and is not made or endorsed by them.</p>
     </div>
-    <img class="ph" src="img/themes.png" alt="Fleet settings with colour themes" width="390" height="844" loading="lazy">
+    <img class="ph" src="img/phone-away.webp" alt="The Away from home page in Fleet: Tailscale in four steps" width="540" height="960" loading="lazy">
+  </div>
+</div></section>
+
+<section id="private" class="alt"><div class="wrap">
+  <h2>Private by design</h2>
+  <p class="sub">Fleet holds the keys to your machines, so it keeps them to itself.</p>
+  <div class="grid">
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l7.5 3v5.5c0 4.6-3.1 8.1-7.5 9.5-4.4-1.4-7.5-4.9-7.5-9.5V6z"/></svg></div><h3>No server of ours</h3><p>There is no Fleet cloud and no account. Your devices talk to each other and to nobody else, so there is nothing of yours for anyone to leak.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg></div><h3>Encrypted end to end</h3><p>The key is made when you add a machine by scanning its code, and it stays on your devices. Without it, a machine gives no answer at all.</p></div>
+    <div class="card"><div class="ic"><svg viewBox="0 0 24 24"><path d="M5 8l4 4-4 4M12 16h7"/></svg></div><h3>Open to inspection</h3><p>The code of the apps, Fleet Agent and Fleet Web is public. The <a href="privacy.html">privacy page</a> names every piece of data Fleet touches and where it goes.</p></div>
   </div>
 </div></section>
 
@@ -141,40 +130,38 @@ footer{border-top:1px solid var(--line);padding:34px 0 60px;color:var(--tx2);fon
   <div class="steps">
     <div class="card"><h3>Install on your computer</h3><p>One command, below. The installer also sets up Fleet Agent, the background service for remote control.</p></div>
     <div class="card"><h3>Open Fleet</h3><p>The computer app shows a QR code for this computer, and one more for pairing phones.</p></div>
-    <div class="card"><h3>Scan with your phone</h3><p>In the phone app tap Add, then scan. It adds the computer and pairs the two.</p></div>
+    <div class="card"><h3>Scan with your phone</h3><p>In the phone app tap the plus, then scan. It adds the computer and pairs the two.</p></div>
     <div class="card"><h3>Control it</h3><p>Tap a machine for its screen, terminal, files and power, at home or away.</p></div>
-  </div>
-  <div class="split" style="margin-top:50px"><img class="ph" src="img/phone-screen.png" alt="Fleet remote desktop on a phone: the screen, a dotted trackpad and click buttons" width="390" height="844" loading="lazy">
-    <div><h2>A trackpad you can feel</h2><p class="sub" style="margin-bottom:0">Drag on the dotted pad to move the pointer, tap for a click, use the side buttons for right click, and open the keyboard when you need it. Turn the phone sideways and the screen goes full size.</p></div>
   </div>
 </div></section>
 
-<section id="download"><div class="wrap">
+<section id="download" class="alt"><div class="wrap">
   <h2>Download</h2>
-  <p class="sub">Fleet 1.2 is free. Every download comes from the project's <a href="https://github.com/viv1810x/c8-fleet/releases/latest">releases on GitHub</a>.</p>
+  <p class="sub">Fleet for computers is free. Every download comes from the project's <a href="https://github.com/viv1810x/c8-fleet/releases/latest">releases on GitHub</a>.</p>
   <div class="dl">
     <div class="card">
       <span class="tag">Computer</span>
       <h3>Fleet for Linux</h3>
-      <p style="color:var(--tx2);margin:0 0 12px">64-bit Linux. Installs the app and the Fleet Agent service. Paste this in a terminal:</p>
+      <p>64-bit Linux. Installs the app and the Fleet Agent service. Paste this in a terminal:</p>
       <pre>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash</pre>
-      <p style="color:var(--tx2);margin:14px 0 12px"><b>Server with no desktop?</b> This installs only Fleet Agent, one small program:</p>
+      <p style="margin-top:14px"><b>Server with no desktop?</b> This installs only Fleet Agent, one small program:</p>
       <pre>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --server</pre>
-      <p style="color:var(--tx2);font-size:14px;margin:12px 0 0">Nothing needs root. The installer checks every file against the release's SHA256SUMS before installing.</p>
-      <h3 style="margin-top:28px;font-size:19px">Fleet for Mac and Windows</h3>
-      <p style="color:var(--tx2);margin:0 0 16px">The app for controlling your machines and pairing your phone. Mac: Apple and Intel chips. Windows 10 and 11.</p>
+      <p class="small">Nothing needs root. The installer checks every file against the release's SHA256SUMS before installing.</p>
+      <h3 class="more">Fleet for Mac and Windows</h3>
+      <p>The app for controlling your machines and pairing your phone. Mac: Apple and Intel chips. Windows 10 and 11.</p>
       <a class="btn" href="https://github.com/viv1810x/c8-fleet/releases/latest">Download for Mac or Windows</a>
-      <p style="color:var(--tx2);margin:22px 0 12px"><b>To control a Mac</b>, paste the first command above in Terminal on it. <b>To control a Windows PC</b>, paste this in PowerShell on it:</p>
+      <p style="margin-top:22px"><b>To control a Mac</b>, paste the first command above in Terminal on it. <b>To control a Windows PC</b>, paste this in PowerShell on it:</p>
       <pre>irm https://github.com/viv1810x/c8-fleet/releases/latest/download/install.ps1 | iex</pre>
     </div>
     <div class="card">
       <span class="tag">Phone</span>
       <h3>Fleet for Android</h3>
-      <p style="color:var(--tx2);margin:0 0 16px">Download the app, open the file and allow the install when Android asks.</p>
-      <a class="btn pri" href="https://github.com/viv1810x/c8-fleet/releases/latest">Download for Android</a>
-      <h3 style="margin-top:28px;font-size:19px">iPhone, tablet or any browser</h3>
-      <p style="color:var(--tx2);margin:0 0 12px">Fleet Web is the same app in a browser, behind a password, hosted on one of your own machines:</p>
+      <p>Coming to Google Play. Until it is there, the Android file is with the <a href="https://github.com/viv1810x/c8-fleet/releases/latest">releases on GitHub</a>: download it, open it and allow the install when Android asks.</p>
+      <p class="small">Android 7 or newer.</p>
+      <h3 class="more">iPhone, tablet or any browser</h3>
+      <p>Fleet Web is the same app in a browser, behind a password, hosted on one of your own machines:</p>
       <pre>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --web</pre>
+      <p class="small">Open it over Tailscale or HTTPS, so that your password is not sent in the clear.</p>
     </div>
   </div>
 </div></section>
@@ -182,16 +169,34 @@ footer{border-top:1px solid var(--line);padding:34px 0 60px;color:var(--tx2);fon
 <section id="faq"><div class="wrap">
   <h2>Questions</h2>
   <details><summary>Is my connection private?</summary><p>Yes. Fleet connects your devices end to end with a key made when you add a machine. The key stays on your devices, and nothing passes through a Fleet server, because there is none.</p></details>
-  <details><summary>What data does Fleet collect?</summary><p>None. There is no account, no analytics and no advertising. Your machine list and any passwords you save stay on your own devices. The full list of what Fleet handles is in the <a href="https://github.com/viv1810x/c8-fleet/blob/v1.2.0/PRIVACY.md">privacy page</a>.</p></details>
+  <details><summary>What data does Fleet collect?</summary><p>Fleet itself: none. There is no account, no analytics and no advertising, and your machine list and any passwords you save stay on your own devices. The QR code scanner in the Android app is Google's, and it reports diagnostics about itself to Google. Everything Fleet handles is listed on the <a href="privacy.html">privacy page</a>.</p></details>
   <details><summary>Do I need an account?</summary><p>No. You add your own machines and pair your phone by scanning a code.</p></details>
-  <details><summary>Does it work away from home?</summary><p>Yes, with Tailscale, a free private network between your devices. Install it on the machine and on your phone, scan the machine's code again, and Fleet switches to it by itself whenever you are away.</p></details>
+  <details><summary>Does it work away from home?</summary><p>Yes, with Tailscale, a free private network between your devices. Install it on your machines and on your phone; <i>Settings → Away from home</i> in Fleet takes you through it and finds the addresses. After that Fleet switches to it by itself whenever you are away. <a href="#away">The four steps are above.</a></p></details>
+  <details><summary>Can someone else get into my machines through Fleet?</summary><p>Only with a machine's pairing key, which is in its QR code and on the devices you added it to. So treat the code like a password. If a phone is lost, run <code>fleet-agent reset-key</code> on the machine: every app that had the old key is cut off at once. A PIN lock in the app keeps people who pick up your unlocked phone out of Fleet.</p></details>
   <details><summary>Which systems are supported?</summary><p>The app runs on Android, Linux, Mac and Windows. The machines you control run 64-bit Linux (desktop or server), macOS, or Windows 10 and 11. On an iPhone or a tablet, use Fleet Web in the browser.</p></details>
-  <details><summary>Which 3D printers can I use it with?</summary><p>Printers that run Klipper with Moonraker (the software behind Mainsail and Fluidd), OctoPrint or PrusaLink; Elegoo printers with the SDCP 3 network protocol, such as the Centauri Carbon; and, from version 1.3, Bambu Lab printers in their local network mode (with the access code from the printer's screen) and Creality's K1 and Ender-3 V3 families with their own software. Elegoo's Neptune 4 family ships with Klipper, so it is covered that way. A printer with no network of its own works through an OctoPrint server. Anycubic printers with their own software are not covered yet. All of this was checked against the real Moonraker and OctoPrint software and against stand-ins for the others; of real printers only an Elegoo Neptune 4 Pro was looked at, without starting or stopping anything. So stay near the printer the first times.</p></details>
+  <details><summary>Which 3D printers can I use it with?</summary><p>Printers that run Klipper with Moonraker (the software behind Mainsail and Fluidd) or PrusaLink; Elegoo printers with the SDCP 3 network protocol, such as the Centauri Carbon; Bambu Lab printers in their local network mode, with the access code from the printer's screen; Creality's K1 and Ender-3 V3 families with their own software; and printers behind a print server, the open-source web interface people run on a small computer wired to the printer, which is also the way to use a printer with no network of its own. Elegoo's Neptune 4 family ships with Klipper, so it is covered that way. Anycubic printers with their own software are not covered yet. All of this was checked against the real Moonraker and print server software and against stand-ins for the others; of real printers only an Elegoo Neptune 4 Pro was looked at, without starting or stopping anything. So stay near the printer the first time you start or stop a print with Fleet.</p></details>
+  <details><summary>Does Fleet cost anything?</summary><p>The apps for Linux, Mac and Windows, Fleet Agent and Fleet Web are free. The Android app is coming to Google Play.</p></details>
   <details><summary>Can I see my phone's screen on my computer?</summary><p>Not yet. For now your computer shows your phone's notifications and controls its music, volume and ringing.</p></details>
-  <details><summary>Is it open source?</summary><p>Yes. The code for the apps, Fleet Agent and Fleet Web is on <a href="https://github.com/viv1810x/c8-fleet">GitHub</a>, under the MIT licence.</p></details>
+  <details><summary>Is it open source?</summary><p>Yes. The code for the apps, Fleet Agent and Fleet Web is on <a href="https://github.com/viv1810x/c8-fleet">GitHub</a>, under the MIT licence. The software Fleet builds on is named on the <a href="licenses.html">licences page</a>.</p></details>
 </div></section>
+</main>
 
-<div class="wrap"><footer><div>Fleet 1.3. End-to-end encrypted, with keys that stay on your devices.</div><div><a href="#features">Features</a> · <a href="#download">Download</a> · <a href="https://github.com/viv1810x/c8-fleet">GitHub</a> · <a href="https://github.com/viv1810x/c8-fleet/blob/v1.2.0/PRIVACY.md">Privacy</a></div></footer>
-<p class="marks">Fleet is an independent project. It is not made, supported or endorsed by the makers of any printer, printer software or other product named on this page; their names are used only to say what Fleet can be used with, and belong to their owners. <a href="https://octoprint.org">OctoPrint is a registered trademark</a>.</p></div>
+<div class="wrap">
+  <footer><div>Fleet. End-to-end encrypted, with keys that stay on your devices.</div><div><a href="#features">Features</a> · <a href="#download">Download</a> · <a href="privacy.html">Privacy</a> · <a href="licenses.html">Licences</a> · <a href="https://github.com/viv1810x/c8-fleet">GitHub</a></div></footer>
+  <p class="marks">Fleet is an independent project. It is not made, supported or endorsed by the makers of any printer, printer software or other product named on this page; their names are used only to say what Fleet can be used with, and belong to their owners. Android and Google Play are trademarks of Google LLC.</p>
+</div>
+<script>
+// The bar gets a line under it once the page is scrolled.
+addEventListener('scroll', () => document.getElementById('top').classList.toggle('on', scrollY > 8), { passive: true });
+// Which version the downloads are, asked from GitHub, where they come from.
+fetch('https://api.github.com/repos/viv1810x/c8-fleet/releases/latest').then((r) => (r.ok ? r.json() : null)).then((j) => {
+  if (!j || !j.tag_name) return;
+  const v = j.tag_name.replace(/^v/, ''), el = document.getElementById('rel');
+  el.textContent = parseInt(v, 10) >= 2
+    ? 'Latest version: Fleet ' + v + ', from ' + new Date(j.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) + '.'
+    : 'Fleet 2 is about to be released. Until it is up, the downloads here are Fleet ' + v + '; the pictures show Fleet 2.';
+  el.hidden = false;
+}).catch(() => {});
+</script>
 </body>
 </html>

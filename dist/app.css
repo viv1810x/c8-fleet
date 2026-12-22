@@ -7,7 +7,7 @@
   --tx:#f3f4f6;--tx2:#a2a8b3;--tx3:#6d7481;
   --acc:#5b8cff;--acc2:#8db0ff;--ok:#3ecf8e;--bad:#f2716b;--warn:#f5b83d;
   --r:18px;--r2:13px;--r3:10px;--gut:18px;
-  --side:348px;--nav:62px;
+  --side:384px;--nav:62px;
   --ease:cubic-bezier(.2,.8,.2,1);
 }
 html{font-size:16px}
@@ -392,6 +392,7 @@ body.mouse #v-canvas{cursor:crosshair}
 .away-m span{font-weight:560;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .away-m small{flex:0 1 auto;max-width:62%;text-align:right;font-size:.82rem;color:var(--tx3);line-height:1.35}
 .away-m small.ok{color:var(--ok)}.away-m small.warn{color:var(--warn)}
+.away-m.long{display:block}.away-m.long span,.away-m.long small{display:block;max-width:none;text-align:left}.away-m.long small{margin-top:3px}
 .set-foot{text-align:center;color:var(--tx3);font-size:.78rem;margin:26px 0 0;line-height:1.6}
 .prev{display:flex;align-items:center;gap:12px;background:var(--s1);border-radius:var(--r);padding:12px;margin:12px 0 2px}
 .prev .ico{width:40px;height:40px}.prev b{display:block}.prev span{font-size:.8rem;color:var(--tx2)}

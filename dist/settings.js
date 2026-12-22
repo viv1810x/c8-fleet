@@ -152,7 +152,7 @@ function openAway(keep) {
     const l = add('<div class="set-c" id="away-list"></div>');
     for (const d of m) {
       const [text, cls] = AWAY[awayState[d.id] || (hasTs(d) ? 'ready' : d.agentKey ? 'none' : 'ssh')];
-      l.insertAdjacentHTML('beforeend', '<div class="away-m"><span></span><small class="' + cls + '"></small></div>');
+      l.insertAdjacentHTML('beforeend', '<div class="away-m' + (text.length > 26 ? ' long' : '') + '"><span></span><small class="' + cls + '"></small></div>');
       l.lastElementChild.firstChild.textContent = d.name || d.host; l.lastElementChild.lastChild.textContent = text;
     }
   }

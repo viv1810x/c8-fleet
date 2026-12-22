@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Licences · Fleet</title>
+<meta name="description" content="Fleet is open source under the MIT licence. This page has that licence and names the open-source software Fleet builds on.">
+<meta name="theme-color" content="#0b0c0f">
+<meta property="og:site_name" content="Fleet">
+<meta property="og:title" content="Licences · Fleet">
+<meta property="og:description" content="Fleet is open source under the MIT licence. This page has that licence and names the open-source software Fleet builds on.">
+<meta property="og:image" content="https://viv1810x.github.io/c8-fleet/img/social.png">
+<meta property="og:url" content="https://viv1810x.github.io/c8-fleet/licenses.html">
+<link rel="canonical" href="https://viv1810x.github.io/c8-fleet/licenses.html">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<div class="top on"><div class="wrap"><nav>
+  <a class="logo" href="./"><img src="icon.png" alt="" width="34" height="34">Fleet</a>
+  <div class="links"><a href="./#features">Features</a><a href="./#download">Download</a><a href="privacy.html">Privacy</a><a href="licenses.html">Licences</a></div>
+  <a class="btn pri sm" href="./#download">Get Fleet</a>
+</nav></div></div>
+<main class="wrap doc">
+<h1>Third-party software in Fleet</h1>
+<h2 id="fleet">Fleet's own licence</h2>
+<pre>MIT License
+
+Copyright (c) 2026 viv1810x and the Fleet contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+<p>Fleet's own code, its icon, its interface icons and its screenshots were made for Fleet and are under the <a href="licenses.html#fleet">MIT licence</a>. Fleet also builds on the open-source work below. Each keeps its own licence.</p>
+<h2 id="shipped-in-the-interface-dist">Shipped in the interface (<code>dist/</code>)</h2>
+<p><strong>xterm.js</strong> and <strong>@xterm/addon-fit</strong> (<code>dist/xterm.js</code>, <code>dist/xterm.css</code>, <code>dist/addon-fit.js</code>), the terminal.</p>
+<pre>Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
+Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)
+Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.</pre>
+<h2 id="built-into-the-programs">Built into the programs</h2>
+<p>The apps, Fleet Agent and Fleet Web are written in Rust and Kotlin and link these libraries (and the libraries they depend on). The exact versions are in each <code>Cargo.lock</code>; run <code>cargo tree</code> in a crate's folder for the full list.</p>
+<div class="tbl"><table><tr><th>Library</th><th>Used for</th><th>Licence</th></tr><tr><td>Tauri, wry, tao and the Tauri plugins (opener, barcode scanner)</td><td>The app shell on Linux and Android</td><td>MIT or Apache-2.0</td></tr><tr><td>tokio</td><td>Networking</td><td>MIT</td></tr><tr><td>snow</td><td>The Noise protocol (encryption between app and agent)</td><td>Apache-2.0 or MIT</td></tr><tr><td>blake2 and the other RustCrypto crates</td><td>Hashing and SSH cryptography</td><td>MIT or Apache-2.0</td></tr><tr><td>russh, ssh-key</td><td>The SSH terminal</td><td>Apache-2.0</td></tr><tr><td>aws-lc-rs / ring</td><td>Cryptography for SSH</td><td>ISC, Apache-2.0, OpenSSL-style (see each crate)</td></tr><tr><td>serde, serde_json</td><td>Reading and writing JSON</td><td>MIT or Apache-2.0</td></tr><tr><td>axum, hyper, tower</td><td>Fleet Web's HTTP server</td><td>MIT</td></tr><tr><td>tiny_http, ureq</td><td>Phone-to-computer pairing; talking to 3D printers</td><td>MIT or Apache-2.0</td></tr><tr><td>tungstenite</td><td>The WebSocket link to Elegoo and Creality printers</td><td>MIT or Apache-2.0</td></tr><tr><td>md5</td><td>Checksums that Elegoo printers and PrusaLink's sign-in ask for</td><td>MIT or Apache-2.0</td></tr><tr><td>rustls, rustls-webpki, ring</td><td>The encrypted link to Bambu Lab printers</td><td>Apache-2.0, ISC or MIT (rustls); ISC (rustls-webpki); Apache-2.0 and ISC (ring)</td></tr><tr><td>flate2, miniz_oxide</td><td>Unpacking sliced 3MF files, to draw the print</td><td>MIT or Apache-2.0 (miniz_oxide also Zlib)</td></tr><tr><td>qrcode</td><td>QR codes</td><td>MIT or Apache-2.0</td></tr><tr><td>zbus, ashpd</td><td>Talking to the Linux desktop (screen sharing, power, media)</td><td>MIT</td></tr><tr><td>windows (Microsoft's Rust bindings)</td><td>Talking to Windows in Fleet Agent for Windows</td><td>MIT or Apache-2.0</td></tr><tr><td>jpeg-encoder</td><td>Packing screen pictures in Fleet Agent for Windows, and the pictures of a print's model</td><td>MIT or Apache-2.0, and the IJG licence</td></tr><tr><td>uuid, base64, libc, getrandom</td><td>Utilities</td><td>MIT or Apache-2.0</td></tr><tr><td>AndroidX libraries, Kotlin standard library</td><td>The Android app</td><td>Apache-2.0</td></tr><tr><td>Google ML Kit barcode scanning (through Google Play services)</td><td>Reading QR codes on Android</td><td>Google's ML Kit terms</td></tr></table></div>
+<p>At run time Fleet Agent uses programs already on the machine: GStreamer and PipeWire (screen picture), systemd, and the desktop's portals. They are not shipped with Fleet.</p>
+<p>For a USB camera at a printer, Fleet Agent uses <code>ffmpeg</code> or GStreamer if they are installed. They are not shipped with Fleet either.</p>
+<p>Fleet's programs are based in part on the work of the Independent JPEG Group (through jpeg-encoder).</p>
+<h2 id="names-of-other-products">Names of other products</h2>
+<p>Fleet is not affiliated with or endorsed by Tailscale, Google, GitHub or any of the projects above. Their names are used only to say what Fleet works with.</p>
+<p>The same goes for 3D printers. Fleet talks to printers through the network interfaces their software offers (Moonraker for Klipper, the application-key interface of print servers, PrusaLink, Elegoo's SDCP, the local network mode of Bambu Lab printers, and the local interface of Creality's own software). It was written from the published descriptions of those interfaces (for Bambu Lab and Creality printers, whose makers do not publish one, from what their users have documented and from how open-source programs talk to them) and contains none of their code, logos or artwork. Fleet is not made, supported or endorsed by the Klipper, Moonraker, Mainsail or Fluidd projects, by the makers of any print server, by Prusa Research, by Elegoo, by Bambu Lab, by Creality, or by any other printer maker; those names belong to their owners and are used only to say what Fleet can be used with.</p>
+</main>
+<div class="wrap"><footer><div>Fleet. End-to-end encrypted, with keys that stay on your devices.</div><div><a href="./">Home</a> · <a href="privacy.html">Privacy</a> · <a href="licenses.html">Licences</a> · <a href="https://github.com/viv1810x/c8-fleet">GitHub</a></div></footer></div>
+</body>
+</html>

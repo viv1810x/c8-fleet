@@ -1,0 +1,55 @@
+==== App name (30 at most) ====
+Fleet: PC & 3D Printer Remote
+
+==== Short description (80 at most) ====
+Your computers, servers and 3D printers in your pocket. No account, no cloud.
+
+==== Full description (4000 at most) ====
+Fleet puts your own computers, servers and 3D printers in your pocket. See what is on, open a machine's real screen, type in a terminal, wake a sleeping PC, and watch a print grow layer by layer. Everything goes straight between your own devices: there is no account, no cloud and no tracking.
+
+YOUR COMPUTERS AND SERVERS
+• The real screen, with a trackpad, clicks, scrolling and a keyboard that has every key: Ctrl, Alt, Super, Esc, arrows and F-keys
+• A full SSH terminal
+• Wake a sleeping PC, then lock, sleep, restart or shut it down
+• Volume, brightness and what is playing
+• Browse and download files, see processor, memory and disks, and close programs that misbehave
+• For Linux, Mac and Windows machines that run the free Fleet Agent, and for any machine with SSH
+
+YOUR 3D PRINTERS
+• Fleet finds the printers on your network; one tap adds one
+• Progress, layer, time left, temperatures and the camera
+• The model drawn from the file itself, up to the layer being printed. Open it large and turn it, tilt it and bring it closer
+• Send one file or several at once, look at a file before printing it, and start, pause or cancel a print
+• Can be used with printers that run Klipper with Moonraker or PrusaLink, with Bambu Lab printers in their local network mode, with Creality and recent Elegoo printers, and with printers behind a print server
+
+YOUR PHONE AND YOUR COMPUTER, TOGETHER
+• Pair the phone with Fleet on your computer by scanning a code
+• If you allow it, your phone's notifications show on your computer
+• Control the phone's music and volume from the computer, and make the phone ring when it is lost
+
+AT HOME OR AWAY
+On your own network Fleet connects directly. Away from home it reaches your machines over Tailscale, a private network between your own devices. A page in Settings takes you through setting it up in four steps.
+
+MADE TO BE YOURS
+• Eight looks, light and dark, and three text sizes
+• Pin the machines you use most and give each its own colour
+• A PIN lock for the app
+• Backups of your list of machines, to a file you keep
+
+PRIVATE BY DESIGN
+• No account, no ads, no analytics
+• Connections to your computers are encrypted end to end, with a key that is made when you scan a machine's code and stays on your devices
+• Open source: the code of the app, Fleet Agent and Fleet Web is public
+
+WHAT YOU NEED
+To control a computer, install the free Fleet Agent on it (Linux, Mac or Windows); the website has one command for each. A terminal alone needs only SSH. Printers need nothing installed.
+
+Fleet is an independent project. It is not made, supported or endorsed by the makers of any printer, printer software or other product named here; their names are used only to say what Fleet can be used with, and belong to their owners.
+
+==== Release notes for 2.0.0 (500 at most) ====
+Fleet 2 is new from the first screen to the last.
+• A calmer design, with your lists at the bottom of the screen
+• Settings: eight looks, text size, a PIN lock, backups of your machines and more
+• The 3D model of a print can be opened large, turned and brought closer, and a file can be printed from its picture
+• Several files can be sent to a printer at once
+• Away from home: a guide for Tailscale that finds your machines' addresses by itself

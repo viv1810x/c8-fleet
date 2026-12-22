@@ -7,7 +7,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         State,
     },
-    http::{header, HeaderMap, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -37,6 +37,7 @@ use tokio::{
 };
 
 const LOGIN: &str = include_str!("login.html");
+const LOGIN_JS: &str = include_str!("login.js");
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -721,11 +722,36 @@ fn mime(p: &str) -> &'static str {
     }
 }
 
+/// What every answer tells the browser, so that the page keeps to itself: it may not be shown inside another
+/// site's page (no clicks stolen through a frame), runs scripts from here only (nothing injected runs), talks to
+/// this address only, hands its address to no other site, and files are taken as the type they are sent as.
+async fn guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    // the live connection goes to this same address; some browsers want that written out for ws:// and wss://
+    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).filter(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b".-:[]".contains(&b))).map(String::from);
+    let mut r = next.run(req).await;
+    let ws = host.map(|h| format!(" ws://{h} wss://{h}")).unwrap_or_default();
+    let csp = format!("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'{ws}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    let h = r.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&csp) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    h.insert("cross-origin-opener-policy", HeaderValue::from_static("same-origin"));
+    h.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
+    h.insert("permissions-policy", HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()"));
+    r
+}
+
 async fn page(State(app): State<Arc<App>>, h: HeaderMap, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
     if path.contains("..") || path.contains('\\') {
         return StatusCode::NOT_FOUND.into_response();
+    }
+    if path == "login.js" {
+        return ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], LOGIN_JS).into_response();
     }
     let ok = authed(&app, &h);
     if path == "index.html" {
@@ -837,6 +863,7 @@ async fn main() {
         .route("/api/logout", post(api_logout))
         .route("/ws", get(ws_route))
         .fallback(get(page))
+        .layer(axum::middleware::from_fn(guard))
         .with_state(app);
     let l = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     println!("Fleet Web on http://{bind}");

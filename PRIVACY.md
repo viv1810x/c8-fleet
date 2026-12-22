@@ -34,6 +34,12 @@ folder, only when you ask. You choose whether passwords and keys go into it. Wit
 machines for whoever has it, so keep it somewhere private; Fleet says so when it writes one. Fleet sends that file
 nowhere.
 
+**It is not in Android's backups.** From 2.0 the Android app keeps its data out of Android's cloud backup and out
+of the copy Android makes when you set up a new phone, because that data holds the keys to your machines. To move
+your list to another phone, use *Settings → Backup*. (Earlier versions did not opt out, so a phone with Android's
+backup switched on may still hold an older copy in your own Google account. Deleting that phone's backup in
+Google's backup settings removes it.)
+
 Uninstalling the app on Android (or clearing its data) deletes all of it. On a computer, delete the folder:
 `~/.local/share/com.c8.fleet` on Linux, `~/Library/Application Support/com.c8.fleet` on a Mac,
 `%APPDATA%\com.c8.fleet` on Windows.
@@ -112,12 +118,20 @@ Fleet does not use your location, contacts, microphone, photos, messages or adve
 
 ## Google Play "Data safety" answers
 
-- Does the app collect or share any of the required user data types? **No.** Nothing is sent to the developer or to
-  third parties by Fleet's own code; data is processed on the device or sent only to the user's own devices
-  (end-to-end encrypted, which Google Play does not count as collection).
-- Is all data encrypted in transit? **Yes.**
-- Can users request that data is deleted? **Yes**: clearing the app's data or uninstalling it removes everything.
-- The barcode scanner library (Google ML Kit, part of Google Play services) may collect diagnostics as noted above.
+Fleet's own code sends nothing to the developer or to anyone else: what you enter is processed on the device or
+sent only to your own machines. The one thing that does leave the phone for a company is what the QR scanner
+library (Google ML Kit, through Google Play services) reports to Google about itself. That is what the form
+declares:
+
+- Does the app collect or share any of the required user data types? **Yes, collected**, because of that library:
+  *App info and performance: Diagnostics* and *Device or other IDs*. Purpose: **Analytics**. Collection is not
+  optional. **Not shared** with third parties.
+- Is all of that data encrypted in transit? **Yes** (Google sends it over HTTPS).
+- Can users request that the data is deleted? **No**: it is Google's diagnostic data, and Fleet has no copy to
+  delete. Everything Fleet itself keeps is removed by clearing the app's data or uninstalling it.
+- Not declared, because it never goes to the developer or a third party: your machines, keys, files, notifications
+  and printer traffic, which travel only between your own devices as the tables above say (some of it, to printers
+  on your own network, in the printers' own unencrypted protocols).
 
 ## Children
 

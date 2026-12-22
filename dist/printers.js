@@ -217,8 +217,11 @@ async function octoKey(dev, how, done) {
 async function findVia(d) {
   if (d.via) return;
   const ok = await Promise.all(pAgents().map(async (a) => { try { const st = await pVia(a.id, pcfg(d), 'status', { adding: true }); return st && st.online !== false ? a : null; } catch { return null; } }));
-  const a = ok.find(Boolean), now = devices.find((x) => x.id === d.id);
-  if (!a || !now || now.via) return;
+  const a = ok.find(Boolean);
+  if (!a) return;
+  // (the printer as it is stored now gets it, not as it was when the asking began: it may have been renamed meanwhile)
+  let now; try { now = (await invoke('list_devices')).find((x) => x.id === d.id); } catch { return; }
+  if (!now || now.via) return;
   // (the list may have been read anew while this was being saved: the printer as it is in the list now gets it too)
   try { await invoke('save_device', { device: { ...now, via: a.id } }); for (const x of [now, d, devices.find((y) => y.id === d.id)]) if (x) x.via = a.id; toast('Away from home, Fleet reaches ' + pName(d) + ' through ' + pName(a) + '.', 5000, ''); } catch {}
 }

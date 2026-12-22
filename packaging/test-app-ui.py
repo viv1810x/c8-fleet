@@ -125,6 +125,13 @@ check('the welcome pages have a page about printers', ev("(() => { let n = 0, fo
 ev("$('i-next').click(); 1")
 wait_for(lambda: ev("screenNow === 'list'"), 'the list')
 
+# ---- 0. what Fleet Web tells the browser about keeping the page to itself ----
+heads = ev("fetch('/app.js').then((r) => Object.fromEntries(['content-security-policy', 'x-frame-options', 'x-content-type-options', 'referrer-policy'].map((k) => [k, r.headers.get(k) || ''])))")
+csp = heads['content-security-policy']
+check('Fleet Web forbids being shown inside another page, scripts from elsewhere and guessed file types', heads['x-frame-options'] == 'DENY' and heads['x-content-type-options'] == 'nosniff' and heads['referrer-policy'] == 'no-referrer'
+      and "script-src 'self';" in csp and "frame-ancestors 'none'" in csp and "object-src 'none'" in csp and 'unsafe-eval' not in csp, str(heads))
+check('an inline script is not run', ev("(() => { const s = document.createElement('script'); s.textContent = 'window.__inline = 1'; document.head.appendChild(s); s.remove(); return window.__inline === undefined; })()"))
+
 # ======== A. sized like a phone ========
 # ---- 1. the list ----
 check('the three lists are at the bottom, each with how many it holds', ev("[...document.querySelectorAll('#tabs button')].map((b) => b.querySelector('.lbl').textContent + ':' + b.querySelector('.n').textContent).join()") == 'Computers:6,Servers:2,Printers:', ev("[...document.querySelectorAll('#tabs button')].map((b) => b.textContent).join()"))

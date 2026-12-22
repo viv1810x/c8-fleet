@@ -14,6 +14,21 @@ Website: <https://viv1810x.github.io/c8-fleet/>
 Fleet also pairs your phone with your computer: the phone's notifications show on the computer, and the computer can
 play, pause and skip its music, change its volume and make it ring.
 
+## New in 2.0
+
+- **A new design.** Calmer screens, a bar at the bottom of the phone for Computers, Servers and Printers, and on a
+  computer the list stays at the left while a machine is open beside it.
+- **Search, order and pins.** Find a machine by name or address, sort the lists as added, by name or online first,
+  and pin the ones you use most to the top.
+- **Settings.** Themes and text size, which list Fleet opens with, how often it looks for changes, the picture of
+  the remote screen, pointer speed and scrolling direction, the terminal's text size, °C or °F, and whether Fleet
+  asks before it sleeps, restarts or shuts a machine down.
+- **A lock.** A PIN that Fleet asks for when it opens and when you come back to it. (It keeps someone who picks up
+  your device out of Fleet; it does not encrypt what Fleet has stored.)
+- **Backups.** Save your list of machines to a file, with or without passwords and keys, and add it on another
+  device.
+- **More printers.** Bambu Lab printers in their local network mode and Creality printers with their own software.
+
 ## How it fits together
 
 | Piece | Where it runs | What it does |
@@ -50,24 +65,24 @@ The **Printers** tab lists your 3D printers. For each one:
 | Files | The printer's storage: browse it, send a file from this phone or computer (and print it at once if you like), start a stored file, delete |
 
 **Adding a printer.** Open the Printers tab and tap *Find my printer*. Fleet looks on your network and lists what it
-finds; one tap adds it. A key is only asked for where the printer wants one, and Fleet says where to find it (for
-OctoPrint you just press *Allow* on OctoPrint's own page; a Bambu Lab printer shows its access code on its screen).
+finds; one tap adds it. A key is only asked for where the printer wants one, and Fleet says where to find it (on a
+print server you just press *Allow* on its own page; a Bambu Lab printer shows its access code on its screen).
 A printer can also be added by typing its address.
 
 **Away from home.** A printer is reached directly on its network. When this device is somewhere else, Fleet goes
-through one of your computers that runs Fleet Agent 1.2 or newer on the printer's network (1.3 or newer for Bambu
+through one of your computers that runs Fleet Agent 1.2 or newer on the printer's network (2.0 or newer for Bambu
 Lab and Creality printers). Fleet looks for such a
 computer by itself when you add a printer; it can be changed under the printer's *Edit*.
 
 **A USB camera.** Plug it into a Linux computer that runs Fleet Agent and has `ffmpeg` (or GStreamer) installed,
 then pick it under the printer's *Edit*, *Camera*.
 
-**Which printers.** Fleet can be used with printers that speak one of these six (the last two from version 1.3):
+**Which printers.** Fleet can be used with printers that speak one of these six (the last two from version 2.0):
 
 | The printer runs | Notes | How it was checked |
 | --- | --- | --- |
 | Klipper with Moonraker (the software behind Mainsail and Fluidd) | Many printers ship with it, among them Elegoo's Neptune 4 family; on others the owner has installed it | Against the real Moonraker, with a stand-in for Klipper |
-| OctoPrint | Also the way to use a printer that has no network of its own: connect it to an OctoPrint server | Against the real OctoPrint 2.0 with its virtual printer |
+| A print server | The open-source web interface people run on a small computer wired to the printer's USB port, the kind that hands out application keys. Also the way to use a printer that has no network of its own | Against the real program, version 2.0, with its virtual printer |
 | PrusaLink | Binary G-code (`.bgcode`) can be sent and printed, but its model is not drawn yet | Against a stand-in written from Prusa's description of PrusaLink |
 | Elegoo's network protocol SDCP, version 3 | Centauri Carbon and recent resin printers such as Saturn 4 Ultra and Mars 5 Ultra. Resin prints have no path to draw, so they show the layer count only. Cameras that only offer RTSP are not shown | Against a stand-in written from the protocol's description |
 | Bambu Lab's local network mode | A1, A1 mini, P1P, P1S, X1 Carbon, X1E, P2S and the H2 family. Asks for the access code on the printer's screen. Watching a print works as the printer comes; to start, pause and stop prints from Fleet, current printer software wants *LAN Only Mode* and *Developer Mode* turned on at the printer, and Fleet says so when that is the case. Prints sliced 3MF files (`.gcode.3mf`); with a filament changer, a print started from Fleet takes the filament in its first slot. The cameras of the A1 and P1 families are shown; the video cameras of the X1, P2S and H2 families are not | Against a stand-in written from what the community has documented about these printers. Never against a real Bambu Lab printer |
@@ -80,20 +95,20 @@ then pick it under the printer's *Edit*, *Camera*.
 | Bambu Lab | A1, A1 mini, P1P, P1S, X1 Carbon, X1E, P2S, H2 family | Their local network mode, with the access code. Starting, pausing and stopping from Fleet needs *LAN Only Mode* and *Developer Mode* on current printer software |
 | Creality | K1 family; Ender-3 V3, V3 KE, V3 Plus | Creality's own software |
 | | K2 family, Hi | Klipper's Moonraker, which these run next to Creality's software; Fleet finds them as Klipper printers |
-| | Ender-3 V3 SE and older printers without a network | Through an OctoPrint server |
+| | Ender-3 V3 SE and older printers without a network | Through a print server |
 | Elegoo | Neptune 4, 4 Pro, 4 Plus, 4 Max | Klipper with Moonraker, as they come |
 | | Centauri Carbon; Saturn 4 Ultra, Mars 5 Ultra | SDCP 3 |
 | | Centauri Carbon 2 | Not yet: it speaks another protocol |
-| | Neptune 3 and older | Through an OctoPrint server |
+| | Neptune 3 and older | Through a print server |
 | Prusa | MK4, MK4S, MK3.9, MINI+, XL, CORE One | PrusaLink, built in |
-| | MK3S+ | PrusaLink or OctoPrint on a Raspberry Pi |
+| | MK3S+ | PrusaLink, or a print server on a Raspberry Pi |
 | Anycubic | Kobra 2, Kobra 3 and Kobra S1 families | Not yet with their own software. Yes where the owner has put Klipper with Moonraker on them |
 | Qidi, Sovol's Klipper models, Voron and other Klipper printers | | Klipper with Moonraker |
 | FlashForge, AnkerMake | Adventurer 5M, M5 | Not yet with their own software |
 
 **What was checked on a real printer.** Only reading: an Elegoo Neptune 4 Pro was asked how it is, for its files
 and for the picture of a model; nothing was started, paused or stopped on it. Everything else was checked against
-the real Moonraker and OctoPrint programs and against stand-ins, as the first table says. The first times you
+the real Moonraker and print-server programs and against stand-ins, as the first table says. The first times you
 start, pause or cancel a print from Fleet, stay near the printer. Also not covered yet: Elegoo printers with older
 network software, and USB cameras on Mac and Windows computers.
 
@@ -291,4 +306,4 @@ Fleet builds on open-source software, listed in [THIRD-PARTY-NOTICES.md](THIRD-P
 
 Fleet is an independent project. It is not made, supported or endorsed by the makers of any printer, printer
 software or other product named here; their names are used only to say what Fleet can be used with, and belong to
-their owners. Fleet uses none of their logos or code. [OctoPrint is a registered trademark](https://octoprint.org).
+their owners. Fleet uses none of their logos or code.

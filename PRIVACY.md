@@ -7,7 +7,7 @@ This page names every piece of data Fleet touches, where it is kept and where it
 (Android), the computer app (Linux, Mac, Windows), Fleet Agent (the service on each machine) and Fleet Web (the optional
 browser version you host yourself).
 
-Last updated: 20 December 2026, for Fleet 1.1.
+Last updated: 22 December 2026, for Fleet 2.0.
 
 ## What Fleet keeps on your device
 
@@ -23,7 +23,16 @@ All of this is stored only on the device where you entered it, in the app's priv
 | A file on its way to a printer, and for Elegoo printers the last 12 G-code files sent (they cannot hand a file back, and Fleet needs it to draw the model) | To send it, and to draw the print | The app's cache folder; on a computer that passes it on, Fleet Agent's folder |
 | For Bambu Lab printers: a fingerprint of the certificate each printer showed when you added it | To refuse anything else that later answers in the printer's place | The same folders (`trust.json`) |
 | Phone and computer pairing: the other device's name, its addresses and the secret the two share | To keep the phone and the computer connected | `desktop.json` on the phone, `phones.json` on the computer |
-| Your look: theme, accent, machine colours, whether you saw the introduction | Preferences | the app's local storage |
+| Your look and options: theme, accent, text size, machine colours, which machines are pinned, the choices under Settings, whether you saw the introduction | Preferences | the app's local storage |
+| The lock, if you turn it on: a salted hash of your PIN (never the PIN itself), its length and the number of wrong tries | To ask for the PIN when Fleet opens | the app's local storage |
+
+**The lock is a lock on the app's door, not encryption.** It keeps someone who picks up your unlocked device out of
+Fleet. What Fleet has stored is protected by the device itself (its screen lock and storage encryption), as before.
+
+**Backups are files you make.** *Settings → Backup* writes your list of machines to a file in your Downloads
+folder, only when you ask. You choose whether passwords and keys go into it. With them, the file opens your
+machines for whoever has it, so keep it somewhere private; Fleet says so when it writes one. Fleet sends that file
+nowhere.
 
 Uninstalling the app on Android (or clearing its data) deletes all of it. On a computer, delete the folder:
 `~/.local/share/com.c8.fleet` on Linux, `~/Library/Application Support/com.c8.fleet` on a Mac,
@@ -38,7 +47,7 @@ Fleet only ever talks to **your own devices**: the machines you added and the co
 | App → your machine (Fleet Agent) | Your requests (screen, mouse and keyboard, power, sound, brightness, files, programs) and the answers, including the live picture of that machine's screen and any file you download | Encrypted end to end (Noise protocol, ChaCha20-Poly1305) with the pairing key from the QR code |
 | App → your machine (SSH) | The terminal session, your SSH username and password or key | SSH's own encryption |
 | App → your network | A Wake-on-LAN packet with the machine's MAC address; a connection test to see whether a machine is online | Local network only |
-| App → your 3D printer | Your requests (state, files, start, pause, cancel), the files you send, the printer's key, password or access code, and back: its state, file list, G-code and camera pictures | **Not encrypted** with Klipper, OctoPrint, PrusaLink, Elegoo and Creality printers: they speak plain HTTP on the local network, and Fleet speaks it with them. Encrypted (TLS) with Bambu Lab printers; Fleet remembers the certificate a printer showed when you added it. Local network only |
+| App → your 3D printer | Your requests (state, files, start, pause, cancel), the files you send, the printer's key, password or access code, and back: its state, file list, G-code and camera pictures | **Not encrypted** with Klipper, PrusaLink, Elegoo and Creality printers and with print servers: they speak plain HTTP on the local network, and Fleet speaks it with them. Encrypted (TLS) with Bambu Lab printers; Fleet remembers the certificate a printer showed when you added it. Local network only |
 | App → your computer (Fleet Agent) → your 3D printer | The same, when the printer is reached through one of your computers (away from home, or for its USB camera). The printer's key travels with each request and is not kept by the agent | Encrypted end to end up to that computer; from there to the printer on its local network as in the row above |
 | App → your network, when you tap *Find my printer* | A question to every address of your home network (the one this device is on) on the ports printers use, and one broadcast packet that Elegoo printers answer. Fleet also listens for a few seconds for the announcements that Bambu Lab printers send to everyone on the network | Local network only; Fleet does not look on networks that are not private |
 | Phone → your paired computer | Phone model, battery level and charging state, media volume, what is playing (title, artist, app) and whether the phone is ringing | Encrypted link, key made when pairing |

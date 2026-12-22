@@ -1470,7 +1470,7 @@ dependencies = [
 
 [[package]]
 name = "fleet"
-version = "1.3.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "fleet-printers",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-printers"
-version = "1.3.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -1507,7 +1507,7 @@ dependencies = [
 
 [[package]]
 name = "fleet-proto"
-version = "1.3.0"
+version = "2.0.0"
 dependencies = [
  "blake2 0.10.6",
  "serde_json",

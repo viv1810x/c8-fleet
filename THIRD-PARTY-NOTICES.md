@@ -73,13 +73,9 @@ Fleet is not affiliated with or endorsed by Tailscale, Google, GitHub or any of 
 used only to say what Fleet works with.
 
 The same goes for 3D printers. Fleet talks to printers through the network interfaces their software offers
-(Moonraker for Klipper, OctoPrint, PrusaLink, Elegoo's SDCP, the local network mode of Bambu Lab printers, and
+(Moonraker for Klipper, the application-key interface of print servers, PrusaLink, Elegoo's SDCP, the local network mode of Bambu Lab printers, and
 the local interface of Creality's own software). It was written from the published descriptions of those interfaces
 (for Bambu Lab and Creality printers, whose makers do not publish one, from what their users have documented and
 from how open-source programs talk to them) and contains none of their code, logos or artwork. Fleet is not made,
-supported or endorsed by the Klipper, Moonraker, Mainsail, Fluidd or OctoPrint projects, by Prusa Research, by
+supported or endorsed by the Klipper, Moonraker, Mainsail or Fluidd projects, by the makers of any print server, by Prusa Research, by
 Elegoo, by Bambu Lab, by Creality, or by any other printer maker; those names belong to their owners and are used only to say what Fleet can be used with.
-
-[OctoPrint is a registered trademark](https://octoprint.org) of Gina Häußge. Its
-[trademark policy](https://octoprint.org/trademark/) allows the name to be used for saying that a free product can
-be used with OctoPrint, with this notice; Fleet must stay free of charge for that to hold.

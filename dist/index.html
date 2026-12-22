@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#0a0b0e">
+<meta name="theme-color" content="#0b0c0f">
 <title>Fleet</title>
 <link rel="stylesheet" href="xterm.css">
 <link rel="stylesheet" href="app.css">
@@ -13,18 +13,24 @@
 
 <div id="list" class="screen">
   <header class="top">
-    <h1>Fleet</h1>
+    <div>
+      <h1>Fleet</h1>
+      <div id="sum"></div>
+    </div>
     <div class="hb">
-      <button id="setbtn" class="ib" aria-label="Settings"></button>
-      <button id="help" class="ib" aria-label="Help"></button>
-      <button id="linkbtn" class="ib" aria-label="Phone and computer"></button>
+      <button id="linkbtn" class="ib" aria-label="Phone and computer" title="Phone and computer"></button>
+      <button id="setbtn" class="ib" aria-label="Settings" title="Settings"></button>
+      <button id="add" class="ib pri" aria-label="Add" title="Add"></button>
     </div>
   </header>
-  <div id="tabs" role="tablist">
-    <button role="tab" data-g="pc"><span class="lbl">Computers</span><span class="n"></span></button>
-    <button role="tab" data-g="server"><span class="lbl">Servers</span><span class="n"></span></button>
-    <button role="tab" data-g="printer"><span class="lbl">Printers</span><span class="n"></span></button>
-  </div>
+  <nav id="nav">
+    <div id="tabs" role="tablist">
+      <button role="tab" data-g="pc"><span class="lbl">Computers</span><span class="n"></span></button>
+      <button role="tab" data-g="server"><span class="lbl">Servers</span><span class="n"></span></button>
+      <button role="tab" data-g="printer"><span class="lbl">Printers</span><span class="n"></span></button>
+    </div>
+  </nav>
+  <div id="searchrow" hidden><input id="search" type="search" placeholder="Search" aria-label="Search" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search"></div>
   <div id="cards"></div>
   <div id="empty" hidden>
     <div class="eico" id="eico"></div>
@@ -32,7 +38,15 @@
     <p id="etext"></p>
     <button id="ecta" class="btn pri"></button>
   </div>
-  <button id="add" class="fab" aria-label="Add machine"></button>
+</div>
+
+<div id="idle" hidden>
+  <div>
+    <div class="mark" id="idle-mark"></div>
+    <h2>Pick a machine</h2>
+    <p>Choose a computer, server or printer on the left to open it here.</p>
+    <p style="margin-top:14px"><kbd>Ctrl</kbd> <kbd>N</kbd> new machine &nbsp; <kbd>Ctrl</kbd> <kbd>K</kbd> search &nbsp; <kbd>Ctrl</kbd> <kbd>,</kbd> settings</p>
+  </div>
 </div>
 
 <div id="edit" class="screen" hidden>
@@ -85,7 +99,7 @@
   </form>
 </div>
 
-<div id="term" class="screen" hidden>
+<div id="term" class="screen full" hidden>
   <header class="bar"><button id="t-back" class="tb">‹ Back</button><h2 id="t-title"></h2><span id="t-state" class="chip">…</span></header>
   <div id="xt"></div>
   <div id="t-msg" hidden></div>
@@ -114,7 +128,7 @@
   <div id="m-body"></div>
 </div>
 
-<div id="viewer" class="screen" hidden>
+<div id="viewer" class="screen full" hidden>
   <header class="bar"><button id="v-close" class="tb">‹ Close</button><h2 id="v-title"></h2><span class="bar-r"><button id="v-mons" class="tb" hidden>Displays</button><button id="v-quality" class="tb">Quality</button></span></header>
   <div id="v-stage"><canvas id="v-canvas"></canvas><div id="v-msg" hidden></div></div>
   <div id="v-panel">
@@ -141,7 +155,7 @@
   <div id="l-body"></div>
 </div>
 
-<div id="intro" class="screen" hidden>
+<div id="intro" class="screen full" hidden>
   <div id="slides"></div>
   <div id="intro-nav"><div id="dots"></div><button id="i-next" class="btn pri"></button><button id="i-skip" class="btn ghost">Skip</button></div>
 </div>
@@ -151,8 +165,11 @@
 <div id="scanbar" hidden><span>Point the camera at the QR code</span><button id="scancancel" class="btn small">Cancel</button></div>
 
 <div id="sheet" hidden><div class="panel" id="panel"></div></div>
-<div id="toast" hidden></div>
+<div id="toast" role="status" hidden></div>
+<div id="lock" hidden></div>
 <script src="config.js"></script>
+<script src="options.js"></script>
 <script src="printers.js"></script>
 <script src="app.js"></script>
+<script src="settings.js"></script>
 </body></html>

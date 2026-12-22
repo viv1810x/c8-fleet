@@ -103,14 +103,14 @@ fn identify(host: &str, port: u16) -> Option<Value> {
             // (Klipper's Moonraker answers here too, pretending to be OctoPrint for slicers' sake)
             if text.contains("OctoPrint") && !text.contains("Moonraker") {
                 // no name yet: the printer's own name is asked for once there is a key
-                return Some(entry("octoprint", host, port, "", "OctoPrint", "", true));
+                return Some(entry("octoprint", host, port, "", "", "", true));
             }
             None
         }
         Err(f) if f.status == 401 || f.status == 403 => {
             // OctoPrint says so itself (the plugin that hands out keys answers without one)
             if h.raw("GET", "/plugin/appkeys/probe", None, &[]).is_ok() {
-                return Some(entry("octoprint", host, port, "", "OctoPrint", "", true));
+                return Some(entry("octoprint", host, port, "", "", "", true));
             }
             let a = f.auth.to_ascii_lowercase();
             if f.status == 401 && (a.contains("digest") || a.contains("printer api") || a.contains("apikey")) {
@@ -245,7 +245,7 @@ pub fn probe(input: &str) -> R {
     if let Some(e) = hint.and_then(|p| found.iter().find(|e| e["port"].as_u64() == Some(p as u64))) {
         return Ok(e.clone());
     }
-    tidy(found).into_iter().next().ok_or_else(|| format!("No printer answered at {host}. Fleet knows Klipper (Moonraker), OctoPrint, PrusaLink, Elegoo, Bambu Lab and Creality printers; check the address and that the printer is on."))
+    tidy(found).into_iter().next().ok_or_else(|| format!("No printer answered at {host}. Fleet knows Klipper (Moonraker), PrusaLink, Elegoo, Bambu Lab and Creality printers, and print servers; check the address and that the printer is on."))
 }
 
 #[cfg(test)]

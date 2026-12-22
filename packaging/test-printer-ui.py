@@ -157,10 +157,10 @@ shot('01-empty')
 click('#ecta')
 wait_for(lambda: ev("document.querySelectorAll('#panel .prow2').length >= 6"), 'the printers that were found: ' + text_of('#panel'), 30)
 found = ev("[...document.querySelectorAll('#panel .prow2')].map((b) => b.textContent)")
-check('finds all six kinds of printer on the network', len(found) == 6 and all(any(k in f for f in found) for k in ('Klipper', 'OctoPrint', 'Prusa', 'Elegoo', 'Bambu Lab', 'Creality')), ' | '.join(found))
+check('finds all six kinds of printer on the network', len(found) == 6 and all(any(k in f for f in found) for k in ('Klipper', 'Print server', 'Prusa', 'Elegoo', 'Bambu Lab', 'Creality')), ' | '.join(found))
 check('a Bambu Lab printer is listed by the name it announces', any(f.startswith('Sim P1S') and 'Bambu Lab P1S' in f for f in found), ' | '.join(found))
-mark = ev("(() => { const a = document.querySelector('#panel .pmarks a'); return a ? a.textContent + '|' + a.href + '|' + document.querySelector('#panel .pmarks').textContent : ''; })()")
-check('other makers\' names come with the note that Fleet is independent, and the trademark line links to its owner', mark.startswith('OctoPrint is a registered trademark|https://octoprint.org') and 'not made, supported or endorsed' in mark, mark[:120])
+mark = text_of('#panel .pmarks')
+check('other makers\' names come with the note that Fleet is independent', 'not made, supported or endorsed' in mark and 'names belong to their owners' in mark, mark[:120])
 shot('02-found')
 
 # ---- 3. adding them: one tap, a key only where the printer wants one ----
@@ -172,17 +172,17 @@ check('and shows that it is ready', text_of('#m-body .mhead .st') == 'Ready' and
 
 ev("$('m-back').click()")
 click('#add')
-click('#panel .prow2', 'OctoPrint', timeout=30)
+click('#panel .prow2', 'Print server', timeout=30)
 wait_for(lambda: 'Waiting for you to press Allow' in text_of('#panel'), 'the request to press Allow: ' + text_of('#panel'))
-check('OctoPrint: asks to press Allow instead of asking for a key', 'Press Allow there' in text_of('#panel .sub'), text_of('#panel .sub'))
+check('Print server: asks to press Allow instead of asking for a key', 'Press Allow there' in text_of('#panel .sub'), text_of('#panel .sub'))
 shot('03-allow')
 time.sleep(2)
-check('OctoPrint: waits as long as nobody has pressed it', not printer('octoprint'))
+check('Print server: waits as long as nobody has pressed it', not printer('octoprint'))
 control('/set', {'kind': 'octoprint', 'allow': True})
-wait_for(lambda: printer('octoprint') and ev("!$('machine').hidden && cur.printer === 'octoprint'"), 'OctoPrint to be added after Allow')
-check('OctoPrint: is added by itself once Allow is pressed, with the key it handed over', printer('octoprint')['key'] is True)
-check('OctoPrint: the printer gets the name it has there, not a brand name', printer('octoprint')['name'] == 'Bench printer', printer('octoprint')['name'])
-check('OctoPrint: its screen carries the trademark line', 'OctoPrint is a registered trademark' in text_of('#m-body .pmarks'), text_of('#m-body .pmarks'))
+wait_for(lambda: printer('octoprint') and ev("!$('machine').hidden && cur.printer === 'octoprint'"), 'the print server to be added after Allow')
+check('Print server: is added by itself once Allow is pressed, with the key it handed over', printer('octoprint')['key'] is True)
+check('Print server: the printer gets the name it has there, not a brand name', printer('octoprint')['name'] == 'Bench printer', printer('octoprint')['name'])
+check('Print server: its screen says what it is, without anyone else\'s name', 'Print server' in text_of('#m-body .mhead .s'), text_of('#m-body .mhead .s'))
 
 ev("$('m-back').click()")
 click('#add')
@@ -228,7 +228,10 @@ wait_for(lambda: state() == 'Ready', 'its state: ' + state())
 
 ev("$('m-back').click()")
 wait_for(lambda: ev("document.querySelectorAll('#cards .card').length === 6"), 'six cards')
-check('the list shows the six printers and counts them', text_of('#tabs button.on .n') == '6' and 'OctoPrint is a registered trademark' in text_of('#cards .pmarks'))
+check('the list shows the six printers and counts them', text_of('#tabs button.on .n') == '6' and text_of('#sum') == '6 of 6 online', text_of('#sum'))
+# The name of the print server's maker may only be used free of charge by products that are free; Fleet is sold.
+NAME = 'Octo' + 'Print'
+check('that maker\'s name is nowhere on the page', NAME not in ev("document.body.textContent"), '')
 wait_for(lambda: all(printer(k)['via'] for k in ('moonraker', 'octoprint', 'prusalink', 'sdcp', 'bambu', 'creality')), 'the way through the computer at home to be found', 30)
 check('a computer at home that also reaches the printers is found by itself', True)
 shot('04-list')
@@ -345,7 +348,7 @@ check('the list shows the print: percent, time left, file, a bar', card.startswi
 shot('09-list-printing')
 
 # ---- 9. the other kinds, the same way ----
-for kind, label in (('octoprint', 'OctoPrint'), ('prusalink', 'Prusa'), ('bambu', 'Bambu Lab'), ('creality', 'Creality'), ('sdcp', 'Elegoo')):
+for kind, label in (('octoprint', 'Print server'), ('prusalink', 'Prusa'), ('bambu', 'Bambu Lab'), ('creality', 'Creality'), ('sdcp', 'Elegoo')):
     open_printer(kind)
     click('#m-body .tabs2 button', 'Files')
     wait_for(lambda: ev("document.querySelectorAll('#m-body .flist .fr').length >= 3"), label + ': its files')
@@ -476,9 +479,9 @@ check('a printer can be renamed', printer('moonraker')['name'] == 'Printer in th
 control('/set', {'kind': 'octoprint', 'key': 'changed'})
 open_printer('octoprint')
 wait_for(lambda: state() == 'Key needed', 'the key problem to show: ' + state())
-check('a key that stopped working is said so, with a way to get a new one', 'Ask OctoPrint for a key' in text_of('#m-body .pp-btns') and 'did not accept the key' in text_of('#m-body .pp-msg'), text_of('#m-body .pp-msg'))
+check('a key that stopped working is said so, with a way to get a new one', 'Ask the print server for a key' in text_of('#m-body .pp-btns') and 'did not accept the key' in text_of('#m-body .pp-msg') and NAME not in text_of('#m-body'), text_of('#m-body .pp-msg'))
 control('/set', {'kind': 'octoprint', 'allow': True})
-click('#m-body .pp-btns button', 'Ask OctoPrint for a key')
+click('#m-body .pp-btns button', 'Ask the print server for a key')
 wait_for(lambda: state() not in ('Key needed', '', 'Offline') and text_of('#m-body .mhead .st') not in ('…', 'Key needed'), 'the new key to work: ' + state(), 30)
 check('and one tap gets a new key', True, state())
 

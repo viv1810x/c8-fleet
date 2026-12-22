@@ -1,11 +1,24 @@
 const T = window.__TAURI__;
 const invoke = (c, a) => T.core.invoke(c, a);
 const $ = (id) => document.getElementById(id);
-const show = (id) => { for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id; };
 let devices = [], status = {}, editing = null, remoteState = {};
-const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const groupOf = (d) => d.group || (d.kind === 'Server' ? 'server' : 'pc');
-let tab = ['pc', 'server', 'printer'].includes(store.get('fleetTab')) ? store.get('fleetTab') : 'pc';
+const TABS = ['pc', 'server', 'printer'];
+let tab = TABS.includes(OPT.get('startTab')) ? OPT.get('startTab') : TABS.includes(store.get('fleetTab')) ? store.get('fleetTab') : 'pc';
+// One screen is up at a time. In a computer's window the list stays at the left and the screen opens beside it,
+// except for the ones that want the whole window (a remote screen, a terminal, the welcome pages).
+let screenNow = 'list';
+const FULL = ['viewer', 'term', 'intro'];
+const wideQ = window.matchMedia('(min-width: 820px)');
+const isWide = () => DESK && wideQ.matches;
+function show(id) {
+  screenNow = id; const wide = isWide();
+  document.body.classList.toggle('wide', wide);
+  for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id && !(wide && s.id === 'list' && !FULL.includes(id));
+  $('idle').hidden = !(wide && id === 'list');
+  markSel();
+}
+function markSel() { for (const c of document.querySelectorAll('#cards .card')) c.classList.toggle('sel', isWide() && screenNow === 'machine' && !!cur && c.dataset.id === cur.id); }
 const WEB = !!window.FLEET_WEB;
 const isMobile = () => !!T.barcodeScanner || !!window.FLEET_WEB_PHONE;
 const FLEET_DOWNLOAD = ((window.FLEET_CONFIG || {}).downloadUrl || '').trim();
@@ -13,6 +26,9 @@ async function openDownload() { try { await invoke('open_url', { url: FLEET_DOWN
 // one design everywhere: the phone layout, centred on wide screens. These two only tune mouse and speed.
 const DESK = !isMobile();
 if (DESK) document.body.classList.add('mouse');
+document.body.classList.toggle('wide', isWide());
+const onWide = () => { show(screenNow); render(); };
+if (wideQ.addEventListener) wideQ.addEventListener('change', onWide);
 if (DESK && !WEB) document.body.classList.add('perf');
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -50,10 +66,16 @@ const P = {
   printer: '<rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M4 8.5h16M10 8.5v3h4v-3M12 11.5v1.5M9 17.5h6"/>',
   upload: '<path d="M12 16V5M7 9l5-5 5 5M5 20h14"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  pin: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.6-3.2 8-8 9-4.8-1-8-4.4-8-9V6l8-3z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
+  bksp: '<path d="M9 5h11a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H9l-6-7 6-7zM12 9.5l5 5M17 9.5l-5 5"/>',
+  gear: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/>',
 };
 const ico = (n) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[n] || '') + '</svg>';
-$('help').innerHTML = ico('help'); $('linkbtn').innerHTML = ico('link'); $('add').insertAdjacentHTML('afterbegin', ico('plus'));
+$('linkbtn').innerHTML = ico('link'); $('add').innerHTML = ico('plus'); $('idle-mark').innerHTML = ico('layers');
+for (const b of document.querySelectorAll('#tabs button')) b.insertAdjacentHTML('afterbegin', ico({ pc: 'monitor', server: 'server', printer: 'printer' }[b.dataset.g]));
 
 // ---------- messages ----------
 function toast(msg, ms = 3500, kind) {
@@ -74,28 +96,47 @@ function nice(e) {
 
 // ---------- list ----------
 async function load() { devices = await invoke('list_devices'); render(); refreshStatus(); if (!isDesktop && window.FleetNative && devSig() !== (store.get('syncSig') || '')) queueSync(); }
+// what is typed into the search box; the order of a list: pinned first, then as chosen under Settings
+let filterText = '';
+const online = (d) => status[d.id] === true;
+function ordered(list) {
+  const how = OPT.get('sort'), at = new Map(list.map((d, i) => [d.id, i]));
+  const by = (a, b) => (how === 'name' ? (a.name || a.host).localeCompare(b.name || b.host, undefined, { sensitivity: 'base', numeric: true }) : how === 'online' ? online(b) - online(a) : 0);
+  return [...list].sort((a, b) => (pinned(b) - pinned(a)) || by(a, b) || at.get(a.id) - at.get(b.id));
+}
+function sumLine(all) {
+  let t = '';
+  if (all.length) {
+    const on = all.filter(online).length;
+    t = all.some((d) => status[d.id] !== undefined) ? on + ' of ' + all.length + ' online' : 'Looking…';
+    if (tab === 'printer') { const n = all.filter((d) => pBusy(pstat[d.id])).length; if (n) t = n + ' printing · ' + t; }
+  }
+  $('sum').textContent = t;
+}
 function render() {
-  const mine = devices.filter((d) => groupOf(d) === tab);
+  const all = devices.filter((d) => groupOf(d) === tab);
   for (const b of document.querySelectorAll('#tabs button')) {
     b.classList.toggle('on', b.dataset.g === tab); b.setAttribute('aria-selected', b.dataset.g === tab);
-    b.querySelector('.n').textContent = devices.filter((d) => groupOf(d) === b.dataset.g).length;
+    b.querySelector('.n').textContent = devices.filter((d) => groupOf(d) === b.dataset.g).length || '';
   }
-  const box = $('cards'); box.textContent = '';
-  $('cards').hidden = mine.length === 0; $('empty').hidden = mine.length > 0;
-  if (!mine.length) {
+  const q = filterText.trim().toLowerCase();
+  const mine = ordered(q ? all.filter((d) => ((d.name || '') + ' ' + d.host + ' ' + (d.kind || '') + ' ' + (PKIND[d.printer] || '')).toLowerCase().includes(q)) : all);
+  $('searchrow').hidden = !(q || all.length >= 5 || (isWide() && all.length > 0) || document.activeElement === $('search'));
+  sumLine(all);
+  const box = $('cards'), keep = box.scrollTop; box.textContent = '';
+  $('cards').hidden = all.length === 0; $('empty').hidden = all.length > 0;
+  if (!all.length) {
     const pc = tab === 'pc', pr = tab === 'printer';
     $('eico').innerHTML = ico(pr ? 'printer' : pc ? 'monitor' : 'server');
     $('etitle').textContent = pr ? 'No printers yet' : pc ? 'No computers yet' : 'No servers yet';
     $('etext').textContent = pr ? 'Fleet finds the 3D printers on your network and shows the print, its layers and the camera. Turn the printer on first.' : 'On the machine, run fleet-qr --link in a terminal. Then add it here.';
     $('ecta').textContent = pr ? 'Find my printer' : pc ? 'Add a computer' : 'Add a server';
     $('ecta').onclick = addFlow;
-    $('add').hidden = true;
     return;
   }
-  $('add').hidden = false;
   for (const d of mine) {
     if (isPrinter(d)) { box.appendChild(printerCard(d)); continue; }
-    const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button');
+    const c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button'); c.tabIndex = 0; c.dataset.id = d.id;
     const st = status[d.id];
     const sys = d.kind === 'Server' ? 'Linux' : d.kind || 'Linux';
     c.innerHTML = '<div class="ico">' + ico(groupOf(d) === 'server' ? 'server' : 'monitor') + '</div>' +
@@ -104,16 +145,20 @@ function render() {
       '<button class="more" aria-label="More">' + ico('more') + '</button>';
     if (DESK) c.oncontextmenu = (e) => { e.preventDefault(); manage(d); };
     if (tintOf(d)) { c.classList.add('tinted'); c.style.setProperty('--tint', tintOf(d)); }
-    c.querySelector('.n').textContent = d.name || d.host;
-    c.querySelector('.s').textContent = d.host + ' · ' + sys;
+    c.querySelector('.n').textContent = d.name || d.host; if (pinned(d)) c.querySelector('.n').insertAdjacentHTML('afterbegin', '<i class="pin"></i>');
+    c.querySelector('.s').textContent = (OPT.on('showAddr') ? d.host + ' · ' : '') + sys;
     const w = c.querySelector('.wake');
     if (w) w.onclick = (e) => { e.stopPropagation(); wake(d); };
     c.querySelector('.more').onclick = (e) => { e.stopPropagation(); manage(d); };
     c.onclick = () => tap(d);
+    c.onkeydown = (e) => { if (e.key === 'Enter' && e.target === c) tap(d); };
     box.appendChild(c);
   }
-  if (tab === 'printer' && mine.some((d) => d.printer === 'octoprint')) box.appendChild(pMarks(true));
+  if (!mine.length) { const n = document.createElement('div'); n.className = 'nomatch'; n.textContent = 'Nothing here matches “' + filterText.trim() + '”.'; box.appendChild(n); }
+  box.scrollTop = keep; markSel();
 }
+const togglePin = (d) => { store.set('pin:' + d.id, pinned(d) ? null : '1'); render(); };
+$('search').oninput = () => { filterText = $('search').value; render(); };
 async function wake(d) {
   try { await invoke('wake', { mac: d.mac }); toast('Wake signal sent to ' + (d.name || d.host) + '. Give it a minute.', 4000, ''); } catch (e) { toast(nice(e)); }
 }
@@ -152,7 +197,8 @@ function manage(d) {
   const items = [['Open', () => openMachine(d), '', 'monitor']];
   if (d.ssh) items.push(['Open terminal', () => startTerm(d), '', 'terminal']);
   if (d.mac) items.push(['Wake up', () => wake(d), '', 'power']);
-  items.push(['Colour', () => chooseTint(d), '', 'edit']);
+  items.push([pinned(d) ? 'Unpin from the top' : 'Pin to the top', () => togglePin(d), '', 'pin']);
+  items.push(['Colour', () => chooseTint(d), '', 'layers']);
   items.push(['Edit details', () => edit(d), '', 'edit']);
   sheet(d.name || d.host, items, d.host);
 }
@@ -160,7 +206,7 @@ async function openCtrl(d) {
   try { await invoke('open_url', { url: d.ctrlUrl.trim() }); }
   catch (e) { toast('Could not open it. For vnc:// or rdp:// links you need a VNC or RDP app installed.', 6000); }
 }
-for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { tab = b.dataset.g; store.set('fleetTab', tab); render(); };
+for (const b of document.querySelectorAll('#tabs button')) b.onclick = () => { tab = b.dataset.g; store.set('fleetTab', tab); filterText = ''; $('search').value = ''; render(); $('cards').scrollTop = 0; };
 // One way to add a machine, the same on a phone, in the browser and on a computer.
 function addFlow() {
   if (tab === 'printer') return addPrinterFlow();
@@ -171,7 +217,6 @@ function addFlow() {
   const m = document.createElement('button'); m.innerHTML = ico('edit') + '<span>Enter the details by hand</span>'; m.onclick = () => { $('sheet').hidden = true; edit(null); }; p.insertBefore(m, cancel);
 }
 $('add').onclick = addFlow;
-$('help').onclick = () => intro(false);
 
 // ---------- edit ----------
 const f = () => $('form').elements;
@@ -261,7 +306,7 @@ function showProblem(d, code) {
 async function openTerm(d, pw, remember) {
   show('term'); $('t-title').textContent = d.name || d.host; $('t-state').textContent = 'Connecting…'; $('t-msg').hidden = true;
   $('xt').textContent = ''; setCtrl(false); session = { d, pw, remember };
-  term = new Terminal({ fontSize: 13, cursorBlink: true, fontFamily: 'monospace', scrollback: 5000, theme: { background: '#000000' } });
+  term = new Terminal({ fontSize: parseInt(OPT.get('termSize')) || 13, cursorBlink: true, fontFamily: 'monospace', scrollback: 5000, theme: { background: '#000000' } });
   fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open($('xt')); fit.fit();
   term.onData(typed);
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -308,7 +353,7 @@ function vv() { // follow the on-screen keyboard
 if (window.visualViewport) window.visualViewport.addEventListener('resize', vv);
 window.addEventListener('resize', vv);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('list').hidden) refreshStatus(); });
-setInterval(() => { if (!$('list').hidden && !document.hidden) refreshStatus(); }, 15000);
+(function again() { setTimeout(() => { if (!$('list').hidden && !document.hidden) refreshStatus(); again(); }, (parseInt(OPT.get('refresh')) || 15) * 1000); })();
 // a print moves on faster than that: while the Printers tab is up, ask the printers more often
 let printersBusy = false;
 setInterval(async () => {
@@ -627,7 +672,7 @@ async function loadStats() {
     const s = await A('stats'), memU = s.memTotal - s.memFree, disk = (s.disks || [])[0];
     const stat = (v, l, p) => '<div class="stat"><b>' + v + '</b><span>' + l + '</span>' + (p != null ? '<div class="bar-s"><i style="width:' + Math.min(100, Math.max(2, p)) + '%"></i></div>' : '') + '</div>';
     box.innerHTML = '<div class="stats">' + stat(Math.round(s.cpu) + '%', 'Processor · ' + s.cores + ' cores' + (s.threads && s.threads !== s.cores ? ', ' + s.threads + ' threads' : ''), s.cpu) + stat(fmtB(memU), 'Memory of ' + fmtB(s.memTotal), memU / s.memTotal * 100) +
-      (disk ? stat(fmtB(disk.free), 'Free of ' + fmtB(disk.total), 100 - disk.free / disk.total * 100) : '') + (s.temp != null ? stat(Math.round(s.temp) + '°C', 'Temperature', s.temp) : stat(fmtUp(s.uptime), 'Uptime')) + '</div>' +
+      (disk ? stat(fmtB(disk.free), 'Free of ' + fmtB(disk.total), 100 - disk.free / disk.total * 100) : '') + (s.temp != null ? stat(fmtTemp(s.temp, true), 'Temperature', s.temp) : stat(fmtUp(s.uptime), 'Uptime')) + '</div>' +
       '<div class="sub2"></div>';
     invoke('agent_route', { id: cur.id }).then((r) => { const el = document.querySelector('#m-body .mhead .s'); if (el && cur) el.textContent = cur.host + (r === 'tailscale' ? ' · via Tailscale' : ''); }).catch(() => {});
     box.querySelector('.sub2').textContent = s.os + ' · up ' + fmtUp(s.uptime) + ((s.load || []).length ? ' · load ' + s.load.map((x) => x.toFixed(1)).join(' ') : '') + (s.battery && s.battery.percent != null ? ' · battery ' + s.battery.percent + '% ' + (s.battery.status || '') : '');
@@ -638,7 +683,7 @@ function powerCard() {
   const act = (label, icon, action, warn, ask) => {
     const b = document.createElement('button'); b.className = 'pb' + (warn ? ' warn' : ''); b.innerHTML = ico(icon) + '<span></span>'; b.querySelector('span').textContent = label; g.appendChild(b);
     const go = async () => { try { await A('power', { action }); toast(label + ' sent', 3000, ''); } catch (e) { toast(agentErr(e), 6000); } };
-    b.onclick = () => (ask ? sheet(ask + ' ' + (cur.name || cur.host) + '?', [[label, go, 'danger', icon]], warn ? 'Are you sure?' : '') : go());
+    b.onclick = () => (ask && OPT.on('confirmPower') ? sheet(ask + ' ' + (cur.name || cur.host) + '?', [[label, go, 'danger', icon]], warn ? 'Are you sure?' : '') : go());
   };
   act('Lock', 'lock', 'lock'); act('Sleep', 'moon', 'sleep', false, 'Put to sleep');
   act('Restart', 'restart', 'restart', true, 'Restart'); act('Shut down', 'power', 'shutdown', true, 'Shut down');
@@ -829,19 +874,35 @@ async function openViewer(d) {
     const ch = new T.core.Channel(); ch.onmessage = onFrame; vw.ch = ch;
     await invoke('agent_sink', { id: d.id, onFrame: ch });
     const route = await invoke('agent_route', { id: d.id });
-    if (route !== 'lan' && !vw.custom) vw.params = { maxw: 960, fps: 10, quality: 40 };
+    // the picture: what was chosen under Settings; left to Fleet, sharper at home than over a link from far away
+    const want = QUALITY[OPT.get('quality')];
+    if (!vw.custom) vw.params = want ? { maxw: want[0], fps: want[1], quality: want[2] } : route !== 'lan' ? { maxw: 960, fps: 10, quality: 40 } : { maxw: 1280, fps: 20, quality: 55 };
     vw.acks = false;
     const st = await A('screen.start', Object.assign({ ack: true }, vw.params));
     vw.acks = !!(st && st.acks); // agents before 1.1.1 do not know about this and send as before
     vw.mons = (st && st.mons) || []; vw.view = vw.mons.length > 1 ? (st.view == null ? null : st.view) : 0; setOv(); vdraw();
     if (inOverview()) toast('Tap a screen to open it', 3000, '');
     if (!isMobile()) setTimeout(() => $('v-text').focus(), 100);
+    keepAwake(true);
   } catch (e) {
     const m = vmsg('<h3>Can’t show the screen</h3><p></p><button class="btn pri" id="v-retry">Try again</button><button class="btn ghost" id="v-x">Back</button>');
     m.querySelector('p').textContent = agentErr(e, d); m.querySelector('#v-retry').onclick = () => openViewer(d); m.querySelector('#v-x').onclick = closeViewer;
   }
 }
+// While a remote screen is shown, this device's own display stays on (where the system allows it).
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (!on) { if (wakeLock) { const w = wakeLock; wakeLock = null; await w.release(); } return; }
+    if (wakeLock || !OPT.on('awake') || !navigator.wakeLock) return;
+    const w = await navigator.wakeLock.request('screen'); wakeLock = w;
+    w.addEventListener('release', () => { if (wakeLock === w) wakeLock = null; });
+  } catch { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('viewer').hidden && vw.shown) keepAwake(true); });
+const scrollWay = () => (OPT.get('scroll') === 'reversed' ? 1 : -1);
 async function closeViewer() {
+  keepAwake(false);
   try { await A('screen.stop'); } catch {}
   vw.ch = null; vw.bmp = null; vw.acks = false; $('v-text').blur();
   openMachine(vw.d);
@@ -884,7 +945,7 @@ function typeText(t) {
     if (vw.ptrs.size === 1) {
       sendMove(n); if (vw.drag) { Abtn(272, true); vw.dragging = true; }
       clearTimeout(vw.lp);
-      vw.lp = setTimeout(() => { const p = [...vw.ptrs.values()][0]; if (p && !p.moved && vw.ptrs.size === 1 && !vw.drag) { p.long = true; Abtn(273, true); Abtn(273, false); if (navigator.vibrate) navigator.vibrate(15); } }, 550);
+      vw.lp = setTimeout(() => { const p = [...vw.ptrs.values()][0]; if (p && !p.moved && vw.ptrs.size === 1 && !vw.drag) { p.long = true; Abtn(273, true); Abtn(273, false); buzz(15); } }, 550);
     } else { clearTimeout(vw.lp); for (const p of vw.ptrs.values()) p.moved = true; }
   };
   c.onpointermove = (e) => {
@@ -894,7 +955,7 @@ function typeText(t) {
     const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
     if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 10) p.moved = true;
     if (vw.ptrs.size === 1) { if (p.moved || vw.drag) sendMove(norm(e)); }
-    else if (vw.ptrs.size === 2) Asend('in.scroll', { dx: -dx * 0.4, dy: -dy * 0.4 });
+    else if (vw.ptrs.size === 2) Asend('in.scroll', { dx: scrollWay() * dx * 0.4, dy: scrollWay() * dy * 0.4 });
   };
   const up = (e) => {
     if (inOverview()) return;
@@ -960,7 +1021,8 @@ function typeText(t) {
       toast(label, 2000, '');
     };
     const again = async () => { try { await A('screen.stop'); await A('screen.forget'); } catch {} openViewer(vw.d); toast('Choose your screens on that computer', 6000, ''); };
-    sheet('Picture quality', [['Fast (best on slow Wi-Fi)', set(960, 15, 40, 'Fast')], ['Balanced', set(1280, 20, 55, 'Balanced')], ['Sharp', set(1920, 20, 72, 'Sharp')], ['Full size (the screen’s own resolution)', set(3840, 12, 75, 'Full size')], ['Choose which screens to share again', again]], 'Applies right away.');
+    const q = (k, label) => [label, set(QUALITY[k][0], QUALITY[k][1], QUALITY[k][2], QUALITY[k][3])];
+    sheet('Picture quality', [q('fast', 'Fast (best on slow Wi-Fi)'), q('balanced', 'Balanced'), q('sharp', 'Sharp'), q('full', 'Full size (the screen’s own resolution)'), ['Choose which screens to share again', again]], 'Applies right away, for this visit. The one Fleet starts with is under Settings.');
   };
 })();
 
@@ -972,6 +1034,7 @@ function intro(first) {
     ['monitor', 'Control it from here', '<p>Fleet Agent runs on each machine and gives you the screen with mouse and keyboard, power (lock, sleep, restart, shut down), volume and media, brightness, keep-awake, running programs and files.</p><p>It is built into Fleet, so you need no other remote-desktop app. Everything is encrypted with a key from the QR code.</p>'],
     ['scan', 'Add a machine with a QR code', '<div class="step"><em>1</em><span>On the machine, open a terminal and run:</span></div><code>fleet-qr</code><div class="step"><em>2</em><span>' + (mobile ? 'Here, tap Add, then Scan a QR code, and point the camera at the terminal.' : 'On your phone, open Fleet and tap Add, then scan the code.') + '</span></div><div class="step"><em>3</em><span>Check the details and tap Save. Fleet asks for the password when you first connect.</span></div>'],
     ['monitor', 'Computers and servers', '<p><b>Computers</b> are your desktops and laptops. <b>Servers</b> are the machines that stay on all the time.</p><p>fleet-qr puts each one in the right tab, and you can move it any time under Edit.</p>'],
+    ['printer', '3D printers too', '<p>Open the <b>Printers</b> list and tap Add. Fleet looks for the printers on your network and adds one with a tap.</p><p>You then see the print, its layers and the camera, can pause or stop it, and send a file to print. Away from home, Fleet reaches the printer through one of your computers.</p>'],
     ['phone', 'Connect phone and computer', '<p>Open Fleet on your computer and scan the code it shows (Add, then Scan a QR code). One scan adds that computer to your phone and pairs the two apps.</p><p>After that your phone’s notifications show on the computer, you can send text to the phone, and the computer can play, pause and skip its music, change its volume and make it ring. Computers you add on the phone are sent to the computer app too. You can pair as many phones as you like.</p>'],
     ['globe', 'Away from home', '<p>At home Fleet talks straight to your machines over your own network. Nothing goes through anyone else’s server.</p><p>To reach them from anywhere, install <b>Tailscale</b> on the machine and on this device, then run fleet-qr again and scan the new code. Fleet uses the Tailscale address by itself when you are out.</p>'],
     ['download', 'Install on your computer', (mobile && FLEET_DOWNLOAD ? '<p>Get the computer version here:</p><code>' + esc(FLEET_DOWNLOAD) + '</code>' : '') + '<p>On Linux, from a terminal:</p><code>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash</code><p>On a server (no desktop needed):</p><code>curl -fsSL https://github.com/viv1810x/c8-fleet/releases/latest/download/install.sh | bash -s -- --server</code><p>To control a Mac, run the first command in Terminal on the Mac. To control a Windows PC, run this in PowerShell on it:</p><code>irm https://github.com/viv1810x/c8-fleet/releases/latest/download/install.ps1 | iex</code><p class="small">Tap a command to select it.</p>'],
@@ -996,86 +1059,16 @@ function intro(first) {
   if (store.get('fleetIntro') !== '2') intro(true);
 })();
 
-// ---------- looks: theme, accent, shape, density, machine colours ----------
-const ACCENTS = { Swirl: ['#4a86ff', '#ffc83d'], Blue: ['#5b8cff', '#7aa2ff'], Violet: ['#8b6cff', '#a18cff'], Teal: ['#14b8a6', '#2dd4bf'], Green: ['#22a06b', '#34d399'], Orange: ['#f08a24', '#fb9f4a'], Pink: ['#e0559a', '#f272b2'], Red: ['#e5484d', '#f2686c'] };
-const LOOK = { hues: store.get('lookHues') || '', theme: store.get('lookTheme') || 'dark', accent: store.get('lookAccent') || 'Blue', shape: store.get('lookShape') || 'soft', density: store.get('lookDensity') || 'comfortable', glass: store.get('lookGlass') || 'off' };
-const dark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-function applyLook() {
-  const r = document.documentElement, t = LOOK.theme === 'auto' ? (dark && !dark.matches ? 'light' : 'dark') : LOOK.theme;
-  r.dataset.theme = t; r.dataset.shape = LOOK.shape; r.dataset.density = LOOK.density; r.dataset.glass = LOOK.glass;
-  const a = ACCENTS[LOOK.accent] || ACCENTS.Blue;
-  r.style.setProperty('--acc', a[0]); r.style.setProperty('--acc2', t === 'light' ? a[0] : a[1]);
-  const hz = (LOOK.hues || '').split(',');
-  if (hz.length === 2) { r.style.setProperty('--g1', hz[0]); r.style.setProperty('--g2', hz[1]); } else { r.style.removeProperty('--g1'); r.style.removeProperty('--g2'); }
-}
-if (dark && dark.addEventListener) dark.addEventListener('change', () => { if (LOOK.theme === 'auto') applyLook(); });
-applyLook();
-const PALETTES = [
-  { n: 'Midnight', theme: 'dark', accent: 'Blue', glass: 'off', hues: '', sw: ['#0a0b0e', '#5b8cff'] },
-  { n: 'Violet', theme: 'dark', accent: 'Violet', glass: 'on', hues: '#b24bff,#00d4ff', sw: ['#2b1760', '#a18cff'] },
-  { n: 'Swirl', theme: 'dark', accent: 'Swirl', glass: 'on', hues: '#ffb02e,#2f6bff', sw: ['#1a3a8f', '#ffc83d'] },
-  { n: 'Ocean', theme: 'dark', accent: 'Teal', glass: 'on', hues: '#00d4ff,#0a58ff', sw: ['#073a5e', '#2dd4bf'] },
-  { n: 'Forest', theme: 'dark', accent: 'Green', glass: 'on', hues: '#22c55e,#0ea5a5', sw: ['#0c3b2a', '#34d399'] },
-  { n: 'Sunset', theme: 'dark', accent: 'Orange', glass: 'on', hues: '#ff5e7e,#ffb02e', sw: ['#5a1d3a', '#fb9f4a'] },
-  { n: 'Black', theme: 'black', accent: 'Violet', glass: 'off', hues: '', sw: ['#000', '#8b6cff'] },
-  { n: 'Paper', theme: 'light', accent: 'Blue', glass: 'off', hues: '', sw: ['#f3f4f7', '#5b8cff'] },
-];
-function usePalette(p) {
-  LOOK.theme = p.theme; LOOK.accent = p.accent; LOOK.glass = p.glass; LOOK.hues = p.hues;
-  store.set('lookTheme', p.theme); store.set('lookAccent', p.accent); store.set('lookGlass', p.glass); store.set('lookHues', p.hues); store.set('lookPalette', p.n);
-  applyLook();
-}
-const TINTS = { None: '', Blue: '#5b8cff', Violet: '#8b6cff', Teal: '#14b8a6', Green: '#22a06b', Orange: '#f08a24', Pink: '#e0559a', Red: '#e5484d' };
-const tintOf = (d) => store.get('tint:' + d.id) || '';
-function chooseTint(d) {
-  sheet('Colour for ' + (d.name || d.host), Object.keys(TINTS).map((n) => [n, () => { store.set('tint:' + d.id, TINTS[n]); render(); }, '', null]), 'Shown on its icon so you can spot it quickly.');
-}
-function openSettings() {
-  const b = $('set-body'); b.textContent = '';
-  const sec = (t) => { const h = document.createElement('div'); h.className = 'set-h'; h.textContent = t; b.appendChild(h); const c = document.createElement('div'); c.className = 'set-c'; b.appendChild(c); return c; };
-  const seg = (c, label, key, opts, storeKey) => {
-    const r = document.createElement('div'); r.className = 'set-r'; r.innerHTML = '<label></label><div class="seg"></div>'; r.querySelector('label').textContent = label;
-    for (const [v, n] of opts) { const x = document.createElement('button'); x.textContent = n; x.className = LOOK[key] === v ? 'on' : ''; x.onclick = () => { LOOK[key] = v; store.set(storeKey, v); store.set('lookPalette', ''); applyLook(); for (const y of r.querySelectorAll('button')) y.classList.toggle('on', y === x); render(); }; r.querySelector('.seg').appendChild(x); }
-    c.appendChild(r);
-  };
-  const th = sec('Colour theme');
-  const grid = document.createElement('div'); grid.className = 'pal-grid'; th.appendChild(grid);
-  const curPal = store.get('lookPalette') || (isDesktop ? '' : 'Midnight');
-  for (const p of PALETTES) {
-    const x = document.createElement('button'); x.className = 'pal' + (curPal === p.n ? ' on' : '');
-    x.innerHTML = '<i></i><span></span>'; x.querySelector('span').textContent = p.n; x.firstChild.style.background = 'linear-gradient(135deg,' + p.sw[0] + ' 0%,' + p.sw[0] + ' 45%,' + p.sw[1] + ' 100%)';
-    x.onclick = () => { usePalette(p); for (const y of grid.querySelectorAll('.pal')) y.classList.toggle('on', y === x); render(); };
-    grid.appendChild(x);
-  }
-  const ap = sec('Fine tuning'); const apH = ap.previousSibling;
-  seg(ap, 'Theme', 'theme', [['auto', 'Auto'], ['dark', 'Dark'], ['black', 'Black'], ['light', 'Light']], 'lookTheme');
-  const ar = document.createElement('div'); ar.className = 'set-r'; ar.innerHTML = '<label>Accent colour</label><div class="sw-row"></div>'; ap.appendChild(ar);
-  for (const n of Object.keys(ACCENTS)) { const s = document.createElement('button'); s.className = 'swatch' + (LOOK.accent === n ? ' on' : ''); s.style.background = ACCENTS[n][0]; s.setAttribute('aria-label', n); s.onclick = () => { LOOK.accent = n; store.set('lookAccent', n); applyLook(); for (const y of ar.querySelectorAll('.swatch')) y.classList.toggle('on', y === s); }; ar.querySelector('.sw-row').appendChild(s); }
-  seg(ap, 'Style', 'glass', [['off', 'Solid'], ['on', 'Liquid glass']], 'lookGlass');
-  seg(ap, 'Corners', 'shape', [['sharp', 'Sharp'], ['soft', 'Soft'], ['round', 'Round']], 'lookShape');
-  seg(ap, 'Spacing', 'density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], 'lookDensity');
-  b.insertAdjacentHTML('beforeend', '<div class="prev"><div class="ico">' + ico('monitor') + '</div><div><b>Preview</b><span>Changes apply right away</span></div></div>');
-  const fold = document.createElement('button'); fold.className = 'set-link fold'; fold.innerHTML = '<span>Fine tuning</span><small>Accent, corners, spacing</small>'; apH.hidden = ap.hidden = true; for (const p of b.querySelectorAll('.prev')) p.hidden = true;
-  fold.onclick = () => { apH.hidden = ap.hidden = false; for (const p of b.querySelectorAll('.prev')) p.hidden = false; fold.remove(); };
-  b.insertBefore(fold, apH);
-  const ab = sec('More');
-  const link = (t, small, fn) => { const x = document.createElement('button'); x.className = 'set-link'; x.innerHTML = '<span></span><small></small>'; x.firstChild.textContent = t; x.lastChild.textContent = small || ''; x.onclick = fn; ab.appendChild(x); };
-  if (isMobile() && FLEET_DOWNLOAD) link('Get Fleet for your computer', 'Open the download page', openDownload);
-  link('Show the introduction again', '', () => intro(false));
-  link('Reset looks to default', '', () => { LOOK.theme = 'dark'; LOOK.accent = 'Blue'; LOOK.shape = 'soft'; LOOK.density = 'comfortable'; LOOK.glass = 'off'; LOOK.hues = ''; for (const k of ['lookTheme', 'lookAccent', 'lookShape', 'lookDensity', 'lookGlass', 'lookHues', 'lookPalette']) store.set(k, ''); applyLook(); openSettings(); render(); });
-  link('Machine colours', 'Tap ⋯ on a machine', () => toast('Open a machine’s ⋯ menu and choose Colour.', 4000, ''));
-  show('settings');
-}
-$('setbtn').innerHTML = ico('gear');
-$('setbtn').onclick = openSettings;
-$('s-back').onclick = () => show('list');
-
 // ---------- desktop extras ----------
 if (DESK) {
   document.addEventListener('keydown', (e) => {
+    // a remote screen and a terminal get every key themselves: Ctrl+N there is meant for the other machine
+    if (FULL.includes(screenNow) || !$('lock').hidden) return;
     const inField = /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
-    if ((e.ctrlKey || e.metaKey) && e.key === 'n') { e.preventDefault(); edit(null); }
-    else if ((e.ctrlKey || e.metaKey) && e.key === ',') { e.preventDefault(); openSettings(); }
+    if ((e.ctrlKey || e.metaKey) && e.key === 'n') { e.preventDefault(); $('sheet').hidden = true; edit(null); }
+    else if ((e.ctrlKey || e.metaKey) && e.key === ',') { e.preventDefault(); $('sheet').hidden = true; openSettings(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key === 'k') { e.preventDefault(); $('sheet').hidden = true; if (!isWide() && screenNow !== 'list') show('list'); $('searchrow').hidden = false; $('search').focus(); $('search').select(); }
+    else if (e.key === 'Escape' && document.activeElement === $('search')) { filterText = ''; $('search').value = ''; $('search').blur(); render(); }
     else if (e.key === 'Escape' && !inField) goBack();
   });
 }
@@ -1109,7 +1102,7 @@ function confirmAdd(nd, again) {
   btn('Edit details first', '', () => { tab = nd.group; store.set('fleetTab', tab); edit(null); fillFromScan(nd); });
   if (again && isMobile()) btn('Scan again', '', scanAny);
   const x = document.createElement('button'); x.textContent = 'Cancel'; x.className = 'cancel'; x.onclick = () => ($('sheet').hidden = true); p.appendChild(x);
-  if (navigator.vibrate) navigator.vibrate(20);
+  buzz(20);
   $('sheet').hidden = false;
 }
 function fillFromScan(nd) {
@@ -1194,10 +1187,10 @@ $('p-link').onclick = () => $('linkbtn').click();
 (function padInit() {
   const pad = $('v-pad'), P = new Map();
   const press = Abtn;
-  const buzz = () => { if (navigator.vibrate) navigator.vibrate(8); };
+  const tick = () => buzz(8);
   const moveBy = (dx, dy) => {
     const r = vw.rect || { w: vw.canvas.clientWidth, h: vw.canvas.clientHeight };
-    const g = 1.4 + Math.min(Math.hypot(dx, dy) / 8, 2.2);
+    const g = (1.4 + Math.min(Math.hypot(dx, dy) / 8, 2.2)) * (POINTER[OPT.get('pointer')] || 1);
     vw.cx = Math.min(1, Math.max(0, (vw.cx == null ? 0.5 : vw.cx) + dx * g / r.w));
     vw.cy = Math.min(1, Math.max(0, (vw.cy == null ? 0.5 : vw.cy) + dy * g / r.h));
     sendMove({ x: vw.cx, y: vw.cy });
@@ -1208,7 +1201,7 @@ $('p-link').onclick = () => $('linkbtn').click();
     P.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: Date.now(), moved: false });
     if (P.size === 1) {
       vw.peak = 1; vw.scrolled = false; vw.gt0 = Date.now();
-      if (Date.now() - (vw.lastTap || 0) < 320) { vw.padDrag = true; press(272, true); buzz(); } // tap, then touch again and hold: drag
+      if (Date.now() - (vw.lastTap || 0) < 320) { vw.padDrag = true; press(272, true); tick(); } // tap, then touch again and hold: drag
     } else { vw.peak = Math.max(vw.peak || 0, P.size); }
   };
   pad.onpointermove = (e) => {
@@ -1216,7 +1209,7 @@ $('p-link').onclick = () => $('linkbtn').click();
     const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
     if (Math.hypot(e.clientX - p.sx, e.clientY - p.sy) > 8) p.moved = true;
     if (P.size === 1) { if (p.moved) moveBy(dx, dy); }
-    else if (P.size >= 2) { vw.scrolled = vw.scrolled || p.moved; Asend('in.scroll', { dx: -dx * 0.25, dy: -dy * 0.25 }); }
+    else if (P.size >= 2) { vw.scrolled = vw.scrolled || p.moved; Asend('in.scroll', { dx: scrollWay() * dx * 0.25, dy: scrollWay() * dy * 0.25 }); }
   };
   const up = (e) => {
     const p = P.get(e.pointerId); if (!p) return;
@@ -1226,13 +1219,13 @@ $('p-link').onclick = () => $('linkbtn').click();
       const quick = Date.now() - vw.gt0 < 280;
       if (vw.padDrag) { press(272, false); vw.padDrag = false; vw.lastTap = 0; }
       else if (e.type === 'pointerup' && quick && !p.moved && vw.peak === 1) { press(272, true); press(272, false); vw.lastTap = Date.now(); }
-      else if (e.type === 'pointerup' && quick && vw.peak === 2 && !vw.scrolled) { press(273, true); press(273, false); buzz(); }
+      else if (e.type === 'pointerup' && quick && vw.peak === 2 && !vw.scrolled) { press(273, true); press(273, false); tick(); }
     }
   };
   pad.onpointerup = up; pad.onpointercancel = up;
   const hold = (el, b) => {
     el.addEventListener('mousedown', (e) => e.preventDefault());
-    el.onpointerdown = (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); press(b, true); buzz(); };
+    el.onpointerdown = (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('on'); press(b, true); tick(); };
     const rel = () => { if (el.classList.contains('on')) { el.classList.remove('on'); press(b, false); } };
     el.onpointerup = rel; el.onpointercancel = rel; el.oncontextmenu = (e) => e.preventDefault();
   };
@@ -1250,7 +1243,7 @@ $('p-link').onclick = () => $('linkbtn').click();
   const box = $('v-kb'), v = $('viewer'), chars = [];
   const mk = (parent, label, o) => {
     const b = document.createElement('button'); b.className = 'fk-k' + (o.cls ? ' ' + o.cls : ''); b.textContent = label; if (o.m) b.dataset.m = o.m; if (o.flex) b.style.flex = o.flex; if (o.ch) { b.dataset.ch = o.ch; chars.push(b); }
-    const fire = () => { if (o.m) setMod(o.m, !vw.mods[o.m]); else if (o.fn) o.fn(); else pressKey(o.sym); if (navigator.vibrate) navigator.vibrate(5); };
+    const fire = () => { if (o.m) setMod(o.m, !vw.mods[o.m]); else if (o.fn) o.fn(); else pressKey(o.sym); buzz(5); };
     let tm, iv;
     b.addEventListener('mousedown', (e) => e.preventDefault());
     b.onpointerdown = (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add('down'); fire(); if (o.rep) tm = setTimeout(() => { iv = setInterval(fire, 55); }, 380); };
@@ -1279,15 +1272,15 @@ $('p-link').onclick = () => $('linkbtn').click();
 // Android's Back button, a browser's Back and the iPhone's swipe all follow the page history. Fleet keeps one
 // entry there whenever something is open, so Back closes that thing instead of leaving the app.
 function goBack() {
+  if (!$('lock').hidden) return;
   if (scanning) { $('scancancel').click(); return; }
   if (!$('sheet').hidden) { $('sheet').hidden = true; return; }
-  const open = [...document.querySelectorAll('.screen')].find((x) => !x.hidden);
-  const via = { edit: 'e-cancel', term: 't-back', machine: 'm-back', viewer: 'v-close', link: 'l-back', phone: 'p-back', settings: 's-back', intro: 'i-skip' }[open && open.id];
+  const via = { edit: 'e-cancel', term: 't-back', machine: 'm-back', viewer: 'v-close', link: 'l-back', phone: 'p-back', settings: 's-back', intro: 'i-skip' }[screenNow];
   if (via === 'i-skip' && $('i-skip').hidden) $('i-next').click(); else if (via) $(via).click();
 }
 (function backInit() {
   let armed = false, undoing = false;
-  const home = () => !$('list').hidden && $('sheet').hidden && !scanning;
+  const home = () => screenNow === 'list' && $('sheet').hidden && !scanning;
   const sync = () => {
     if (undoing) return;
     if (!home() && !armed) { try { history.pushState({ fleet: 1 }, ''); armed = true; } catch {} }

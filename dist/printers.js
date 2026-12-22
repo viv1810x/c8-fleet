@@ -8,7 +8,7 @@
 //
 // This file only defines things; app.js (loaded after it) calls in.
 
-const PKIND = { moonraker: 'Klipper', octoprint: 'OctoPrint', prusalink: 'Prusa', sdcp: 'Elegoo', bambu: 'Bambu Lab', creality: 'Creality' };
+const PKIND = { moonraker: 'Klipper', octoprint: 'Print server', prusalink: 'Prusa', sdcp: 'Elegoo', bambu: 'Bambu Lab', creality: 'Creality' };
 // what a printer's password is called, and where the person finds it
 const pKeyName = (d) => (d.printer === 'prusalink' ? 'password' : d.printer === 'bambu' ? 'access code' : 'key');
 const pKeyTitle = (d) => (d.printer === 'prusalink' ? 'PrusaLink password' : d.printer === 'bambu' ? 'Access code' : 'API key');
@@ -28,13 +28,16 @@ const fmtDur = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s /
 const fmtSize = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : n >= 1e3 ? Math.round(n / 1e3) + ' KB' : n + ' B');
 const fmtWhen = (t) => { if (!t) return ''; const d = new Date(t * 1000), now = new Date(); return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' }); };
 
+// A computer with an older Fleet Agent may still call a print server by its maker's name; Fleet does not.
+const THEIRS = new RegExp('\\b' + 'Octo' + 'Print' + '\\b', 'g');
+const noName = (t) => String(t || '').replace(THEIRS, 'the print server').replace(/^the print server/, 'The print server');
 // What went wrong, in words. Requests that went through a computer at home fail in that computer's words.
 function perr(e, d) {
   const s = String((e && e.message) || e || '');
   if (/unknown (request|method)|printer\.call/i.test(s)) return 'That computer runs an older Fleet Agent. Update Fleet Agent on it (1.2 or newer) to reach printers through it.';
-  if (/does not know printers of the kind/i.test(s) && d && d.via) return 'That computer runs an older Fleet Agent, which does not know this kind of printer yet. Update Fleet Agent on it (1.3 or newer).';
+  if (/does not know printers of the kind/i.test(s) && d && d.via) return 'That computer runs an older Fleet Agent, which does not know this kind of printer yet. Update Fleet Agent on it (2.0 or newer).';
   if (s.startsWith('AGENT:')) return agentErr(s, d && devices.find((x) => x.id === d.via));
-  return s.length > 260 ? s.slice(0, 260) + '…' : s || 'Something went wrong';
+  return noName(s.length > 260 ? s.slice(0, 260) + '…' : s || 'Something went wrong');
 }
 
 // One request to a printer, the way that worked last (or the way given).
@@ -72,26 +75,22 @@ function pSnap(d) {
   return PR(d, 'snap');
 }
 
-// Other people's names are used only to say what Fleet can be used with. OctoPrint's trademark policy asks for
-// this exact line, linked to its site, wherever its name is shown (https://octoprint.org/trademark/).
-function pMarks(octoOnly) {
+// Other people's names are used only to say what Fleet can be used with.
+function pMarks() {
   const el = document.createElement('div'); el.className = 'pmarks';
-  el.append(octoOnly ? 'Fleet can be used with OctoPrint. It is an independent app, not made or supported by the OctoPrint project. '
-    : 'Fleet can be used with printers that run Klipper (through Moonraker), OctoPrint or PrusaLink, and with Elegoo, Bambu Lab and Creality printers. It is an independent app, not made, supported or endorsed by any of them; their names belong to their owners. ');
-  const a = document.createElement('a'); a.textContent = 'OctoPrint is a registered trademark'; a.href = 'https://octoprint.org'; a.target = '_blank'; a.rel = 'noopener';
-  a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); invoke('open_url', { url: 'https://octoprint.org' }).catch(() => {}); };
-  el.append(a, '.');
+  el.textContent = 'Fleet can be used with printers that run Klipper (through Moonraker) or PrusaLink, with Elegoo, Bambu Lab and Creality printers, and with a print server on a small computer next to the printer. It is an independent app, not made, supported or endorsed by any of them; their names belong to their owners.';
   return el;
 }
 
 // ---------- the list ----------
 const pBusy = (st) => !!st && (st.state === 'printing' || st.state === 'paused');
+const pWhere = (d) => (OPT.on('showAddr') ? d.host + ' · ' : '') + (PKIND[d.printer] || 'Printer');
 function pLine(d, st) {
-  if (!st) return d.host + ' · ' + (PKIND[d.printer] || 'Printer');
+  if (!st) return pWhere(d);
   if (pBusy(st)) return Math.round((st.progress || 0) * 100) + '%' + (st.left ? ' · ' + fmtDur(st.left) + ' left' : '') + (st.file ? ' · ' + st.file : '');
   if (st.state === 'finished' && st.file) return 'Finished ' + st.file;
-  if (st.online !== false && st.msg) return st.msg;
-  return d.host + ' · ' + (PKIND[d.printer] || 'Printer');
+  if (st.online !== false && st.msg) return noName(st.msg);
+  return pWhere(d);
 }
 function pPill(st) {
   if (!st) return ['', '…'];
@@ -101,20 +100,22 @@ function pPill(st) {
   return ['on', st.state === 'finished' ? 'Done' : st.stateText || 'Ready'];
 }
 function printerCard(d) {
-  const st = pstat[d.id], c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button'); c.dataset.id = d.id;
+  const st = pstat[d.id], c = document.createElement('div'); c.className = 'card'; c.setAttribute('role', 'button'); c.tabIndex = 0; c.dataset.id = d.id;
   const [cls, txt] = pPill(st);
   c.innerHTML = '<div class="ico">' + ico('printer') + '</div><div class="t"><div class="n"></div><div class="s"></div>' +
     (pBusy(st) ? '<div class="bar-s"><i style="width:' + Math.round((st.progress || 0) * 100) + '%"></i></div>' : '') + '</div>' +
     '<div class="st ' + cls + '"><i></i><span></span></div><button class="more" aria-label="More">' + ico('more') + '</button>';
   if (DESK) c.oncontextmenu = (e) => { e.preventDefault(); managePrinter(d); };
   if (tintOf(d)) { c.classList.add('tinted'); c.style.setProperty('--tint', tintOf(d)); }
-  c.querySelector('.n').textContent = pName(d); c.querySelector('.s').textContent = pLine(d, st); c.querySelector('.st span').textContent = txt;
+  c.querySelector('.n').textContent = pName(d); if (pinned(d)) c.querySelector('.n').insertAdjacentHTML('afterbegin', '<i class="pin"></i>');
+  c.querySelector('.s').textContent = pLine(d, st); c.querySelector('.st span').textContent = txt;
   c.querySelector('.more').onclick = (e) => { e.stopPropagation(); managePrinter(d); };
   c.onclick = () => openPrinter(d);
+  c.onkeydown = (e) => { if (e.key === 'Enter' && e.target === c) openPrinter(d); };
   return c;
 }
 function managePrinter(d) {
-  sheet(pName(d), [['Open', () => openPrinter(d), '', 'printer'], ['Settings', () => editPrinter(d), '', 'gear'], ['Colour', () => chooseTint(d), '', 'edit']], d.host + ' · ' + (PKIND[d.printer] || 'Printer'));
+  sheet(pName(d), [['Open', () => openPrinter(d), '', 'printer'], [pinned(d) ? 'Unpin from the top' : 'Pin to the top', () => togglePin(d), '', 'pin'], ['Colour', () => chooseTint(d), '', 'layers'], ['Settings', () => editPrinter(d), '', 'gear']], d.host + ' · ' + (PKIND[d.printer] || 'Printer'));
 }
 
 // ---------- small panels ----------
@@ -138,7 +139,7 @@ function pPanel(title, sub) {
 async function addPrinterFlow(viaId) {
   const via = viaId ? devices.find((x) => x.id === viaId) : null;
   const pn = pPanel('Add a printer', via ? 'Looking from ' + pName(via) + '…' : 'Looking for printers on this network…');
-  pn.wait('This takes a few seconds.'); pn.foot.appendChild(pMarks(false));
+  pn.wait('This takes a few seconds.'); pn.foot.appendChild(pMarks());
   let found = [], why = '';
   try { found = (await (via ? pVia(via.id, {}, 'discover') : pLocal({}, 'discover'))).found || []; } catch (e) { why = perr(e, { via: viaId }); }
   if (!pn.open()) return;
@@ -147,7 +148,7 @@ async function addPrinterFlow(viaId) {
   for (const f of found) {
     const have = devices.some((x) => isPrinter(x) && x.printer === f.printer && x.host === f.host);
     const b = pn.button(f.name || 'Printer at ' + f.host, () => { if (!have) addFound(f, viaId); }, 'printer', 'prow2' + (have ? ' have' : ''));
-    const s = document.createElement('small'); s.textContent = (PKIND[f.printer] || 'Printer') + (f.model && f.model !== PKIND[f.printer] ? ' ' + f.model : '') + (f.name ? ' · ' + f.host : '') + (have ? ' · already added' : ''); b.querySelector('span').appendChild(s);
+    const s = document.createElement('small'); s.textContent = (PKIND[f.printer] || 'Printer') + (f.model && f.model !== PKIND[f.printer] && f.printer !== 'octoprint' ? ' ' + f.model : '') + (f.name ? ' · ' + f.host : '') + (have ? ' · already added' : ''); b.querySelector('span').appendChild(s);
   }
   pn.button('Enter the address by hand', () => addByAddress(viaId), 'edit');
   if (!via) { const ag = pAgents(); if (ag.length) pn.button('Look from one of my computers', () => sheet('Look from which computer?', ag.map((a) => [pName(a), () => addPrinterFlow(a.id), '', 'monitor']), 'For a printer on another network than this device, for example when you are away from home. The computer needs Fleet Agent 1.2 or newer.'), 'monitor'); }
@@ -189,15 +190,15 @@ async function addFound(f, viaId) {
   };
   if (f.needsKey) needKey(); else finish('');
 }
-// OctoPrint hands out a key itself once "Allow" is pressed on its page.
+// A print server hands out a key itself once "Allow" is pressed on its page.
 async function octoKey(dev, how, done) {
-  const pn = pPanel('Allow Fleet in OctoPrint', 'Asking OctoPrint…'); pn.wait('One moment.'); pn.foot.appendChild(pMarks(true));
-  const paste = () => { ask('OctoPrint API key', [['Key', '', 'text', 'password']], 'Use this key', ([k]) => (k ? done(k) : toast('Paste the key first', 3000, '')), { sub: 'In OctoPrint: Settings, Application Keys. Make one for Fleet and paste it here.' }); $('panel').appendChild(pMarks(true)); };
+  const pn = pPanel('Allow Fleet on the print server', 'Asking the print server…'); pn.wait('One moment.');
+  const paste = () => ask('API key of the print server', [['Key', '', 'text', 'password']], 'Use this key', ([k]) => (k ? done(k) : toast('Paste the key first', 3000, '')), { sub: 'On the print server’s own page: Settings, Application Keys. Make one for Fleet and paste it here.' });
   let t;
   try { t = await PR(dev, 'auth_begin', null, how); } catch (e) { if (!pn.open()) return; pn.close(); toast(perr(e, dev), 8000); return paste(); }
   if (!pn.open()) return;
   if (!t.token) return paste();
-  pn.sub('Open OctoPrint in a browser (signed in). It shows “Fleet wants access”. Press Allow there; this continues by itself.');
+  pn.sub('Open the print server’s own page in a browser (signed in). It shows “Fleet wants access”. Press Allow there; this continues by itself.');
   pn.wait('Waiting for you to press Allow…');
   pn.button('Paste a key instead', paste, 'paste');
   for (let i = 0; i < 150 && pn.open(); i++) {
@@ -205,9 +206,9 @@ async function octoKey(dev, how, done) {
     let r; try { r = await PR(dev, 'auth_poll', { token: t.token }, how); } catch { continue; }
     if (!pn.open()) return;
     if (r.state === 'ok') return done(r.key);
-    if (r.state === 'denied') { pn.close(); return toast('OctoPrint did not allow it. Try again, or paste a key.', 7000); }
+    if (r.state === 'denied') { pn.close(); return toast('The print server did not allow it. Try again, or paste a key.', 7000); }
   }
-  if (pn.open()) { pn.close(); toast('Nobody pressed Allow in OctoPrint. Try again when you are at its page.', 7000, ''); }
+  if (pn.open()) { pn.close(); toast('Nobody pressed Allow on the print server’s page. Try again when you are at it.', 7000, ''); }
 }
 // After a printer was added from here: is there a computer with Fleet Agent that reaches it too? Then the
 // printer can be used through that computer when this device is away from home.
@@ -222,7 +223,7 @@ async function findVia(d) {
 
 // ---------- the printer's settings ----------
 function editPrinter(d) {
-  const pn = pPanel(pName(d), (PKIND[d.printer] || 'Printer') + ' printer'); if (d.printer === 'octoprint') pn.foot.appendChild(pMarks(true));
+  const pn = pPanel(pName(d), d.printer === 'octoprint' ? 'A printer on a print server' : (PKIND[d.printer] || 'Printer') + ' printer');
   const field = (label, value, ph, type) => { const l = document.createElement('label'); l.className = 'pf'; l.innerHTML = '<span></span>'; l.firstChild.textContent = label; const i = document.createElement('input'); i.value = value || ''; i.placeholder = ph || ''; if (type) i.type = type; i.autocapitalize = 'none'; i.autocomplete = 'off'; l.appendChild(i); pn.body.appendChild(l); return i; };
   const choice = (label, opts, value) => { const l = document.createElement('label'); l.className = 'pf'; l.innerHTML = '<span></span>'; l.firstChild.textContent = label; const s = document.createElement('select'); for (const [v, t] of opts) { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); } s.value = value; l.appendChild(s); pn.body.appendChild(l); return s; };
   const name = field('Name', d.name, 'Workshop printer'), host = field('Address', d.host, '192.168.1.50');
@@ -305,15 +306,15 @@ function openPrinter(d) {
     if (has && st.elapsed) meta.push(fmtDur(st.elapsed) + ' so far');
     if (busy && st.left) meta.push(fmtDur(st.left) + ' left');
     q('.pp-meta').textContent = meta.join(' · '); q('.pp-meta').hidden = !meta.length;
-    const m = q('.pp-msg'); m.textContent = st.msg || st.note || ''; m.hidden = !(st.msg || st.note); m.classList.toggle('bad', st.state === 'error' || st.online === false);
+    const m = q('.pp-msg'); m.textContent = noName(st.msg || st.note || ''); m.hidden = !(st.msg || st.note); m.classList.toggle('bad', st.state === 'error' || st.online === false);
     const t = q('.pp-temps'); t.textContent = '';
-    for (const x of st.temps || []) { const s = document.createElement('div'); s.className = 'stat'; s.innerHTML = '<b></b><span></span><em></em>'; s.querySelector('b').textContent = Math.round(x.actual) + '°'; s.querySelector('span').textContent = x.name; s.querySelector('em').textContent = x.target ? '→ ' + Math.round(x.target) + '°' : ''; t.appendChild(s); }
+    for (const x of st.temps || []) { const s = document.createElement('div'); s.className = 'stat'; s.innerHTML = '<b></b><span></span><em></em>'; s.querySelector('b').textContent = fmtTemp(x.actual); s.querySelector('span').textContent = x.name; s.querySelector('em').textContent = x.target ? '→ ' + fmtTemp(x.target) : ''; t.appendChild(s); }
     t.hidden = !(st.temps || []).length;
     const may = !(st.caps && st.caps.control === false);
     const sig = [st.state, st.needsKey, st.online, may].join('|'), bb = q('.pp-btns');
     if (bb.dataset.sig !== sig) {
       bb.dataset.sig = sig; bb.textContent = '';
-      if (st.needsKey) pbtn(d.printer === 'octoprint' ? 'Ask OctoPrint for a key' : 'Enter the ' + pKeyName(d), () => rekey(), 'pri');
+      if (st.needsKey) pbtn(d.printer === 'octoprint' ? 'Ask the print server for a key' : 'Enter the ' + pKeyName(d), () => rekey(), 'pri');
       else if (st.online === false) pbtn('Try again', () => tick(), '');
       else if (!may) { /* the printer only lets Fleet watch: the note above says how to change that */ }
       else if (st.state === 'printing') { pbtn('Pause', () => act('pause', 'Pausing')); pbtn('Cancel print', confirmCancel, 'danger'); }
@@ -395,12 +396,10 @@ function openPrinter(d) {
     }
   }
 
-  if (d.printer === 'octoprint') secs.print.appendChild(pMarks(true));
-
   // ---- the printer's storage ----
   secTarget = secs.files;
   const pick = document.createElement('input'); pick.type = 'file'; pick.hidden = true; pick.id = 'p-pick'; secs.files.appendChild(pick);
-  const fc = card('On the printer', ['Send a file', () => pick.click()]); fc.el.classList.add('wide');
+  const fc = card('On the printer', ['Send a file', () => { lockHold(); pick.click(); }]); fc.el.classList.add('wide');
   fc.body.innerHTML = '<div class="pup" hidden><div class="pup-t"></div><div class="bar-s big"><i style="width:0"></i></div></div><div class="crumb"></div><div class="flist"></div>';
   const up = fc.body.querySelector('.pup'), fl = fc.body.querySelector('.flist'), crumb = fc.body.querySelector('.crumb');
   let path = '', sending = false;

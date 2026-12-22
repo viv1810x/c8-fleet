@@ -29,7 +29,7 @@ fn caps() -> Value {
     json!({"files": true, "upload": true, "control": true, "view": true, "delete": true, "camera": true, "folders": true})
 }
 
-const KEY_MSG: &str = "OctoPrint did not accept the key. Let Fleet ask for a new one, or paste one from OctoPrint's settings (Application Keys).";
+const KEY_MSG: &str = "The print server did not accept the key. Let Fleet ask for a new one, or paste one from the print server's settings (Application Keys).";
 
 /// `local/sub/file.gcode` to ("local", "sub/file.gcode").
 fn split(path: &str) -> Result<(&str, &str), String> {
@@ -83,9 +83,9 @@ impl Octo {
             409 => {
                 let m = serde_json::from_str::<Value>(&f.text).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_default();
                 if m.is_empty() {
-                    "The printer is not ready for that right now. It may be printing, or not connected to OctoPrint.".into()
+                    "The printer is not ready for that right now. It may be printing, or not connected to the print server.".into()
                 } else {
-                    format!("OctoPrint says: {}", m.chars().take(200).collect::<String>())
+                    format!("The print server says: {}", m.chars().take(200).collect::<String>())
                 }
             }
             _ => f.say(&self.host),
@@ -134,7 +134,7 @@ impl Driver for Octo {
         let text = job["state"].as_str().unwrap_or("");
         let (state, state_text) = state_of(text, completion >= 100.0 && !path.is_empty());
         let msg = match state {
-            "offline" => "OctoPrint is running, but the printer is not connected to it. Connect it on OctoPrint's own page.".to_string(),
+            "offline" => "The print server is running, but the printer is not connected to it. Connect it on the print server's own page.".to_string(),
             "error" => job["error"].as_str().map(String::from).unwrap_or_else(|| text.to_string()),
             _ => String::new(),
         };
@@ -231,7 +231,7 @@ impl Driver for Octo {
     fn upload(&self, file: &Path, name: &str, dir: &str, print: bool, sent: &AtomicU64) -> Result<String, String> {
         let (origin, sub) = split(dir)?;
         if origin != "local" {
-            return Err("Fleet cannot put files onto the card in the printer. Go back to OctoPrint's own files first.".into());
+            return Err("Fleet cannot put files onto the card in the printer. Go back to the print server's own files first.".into());
         }
         let f = std::fs::File::open(file).map_err(|e| format!("The file could not be read: {e}"))?;
         let len = f.metadata().map_err(|e| e.to_string())?.len();
@@ -252,7 +252,7 @@ impl Driver for Octo {
     fn gcode(&self, path: &str) -> Result<(Box<dyn Read + Send>, u64), String> {
         let (origin, sub) = split(path)?;
         if origin != "local" {
-            return Err("Files on the card in the printer cannot be read back, so there is no model to draw. Print from OctoPrint's own files to see it.".into());
+            return Err("Files on the card in the printer cannot be read back, so there is no model to draw. Print from the print server's own files to see it.".into());
         }
         let resp = http(&self.base, &self.key, 30).raw("GET", &format!("/downloads/files/local/{}", enc(sub, false)), None, &[]).map_err(|f| self.say(f))?;
         let len = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -295,7 +295,7 @@ pub fn auth(c: &Cfg, method: &str, p: &Value) -> R {
                 Err(_) => return Ok(json!({"manual": true})),
             }
             let v = o.h.json("POST", "/plugin/appkeys/request", Some(&json!({"app": "Fleet"}))).map_err(|f| match f.status {
-                429 => "OctoPrint has been asked for a key too often just now. Wait a few minutes and try again, or paste a key from OctoPrint's settings (Application Keys).".to_string(),
+                429 => "The print server has been asked for a key too often just now. Wait a few minutes and try again, or paste a key from its settings (Application Keys).".to_string(),
                 _ => f.say(&c.host),
             })?;
             match v["app_token"].as_str() {

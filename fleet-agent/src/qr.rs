@@ -185,7 +185,17 @@ pub(crate) fn tailscale_ip() -> Option<String> {
         let ip = ip.trim().to_string();
         return v4(&ip).then_some(ip);
     }
-    let run = |program: &str| std::process::Command::new(program).args(["ip", "-4"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok();
+    let run = |program: &str| {
+        let mut c = std::process::Command::new(program);
+        c.args(["ip", "-4"]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        // (the Windows agent has no console of its own, and asking Tailscale must not flash one up on the desktop)
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        c.output().ok()
+    };
     let o = run("tailscale").or_else(|| {
         if cfg!(windows) {
             run("C:\\Program Files\\Tailscale\\tailscale.exe")

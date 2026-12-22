@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://viv1810x.github.io/c8-fleet/sitemap.xml
